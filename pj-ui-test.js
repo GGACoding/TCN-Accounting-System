@@ -1,0 +1,21 @@
+const { spawn } = require('node:child_process'); const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path'); const assert = require('node:assert');
+const { chromium } = require('playwright'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tcn-pj-')); const PORT = 3473;
+const srv = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT, DATA_DIR: dir, HOST: '127.0.0.1', SAMPLE_MODE: '1' }, stdio: 'pipe' });
+const wait = ms => new Promise(r => setTimeout(r, ms)); const errs = [];
+(async () => { await wait(1500); const br = await chromium.launch(); const pg = await (await br.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => { if (m.type() === 'error' && !/TUNNEL|403/.test(m.text())) errs.push(m.text()); });
+  await pg.goto('http://localhost:' + PORT + '/'); await pg.waitForSelector('[data-act=fillSample]'); await pg.click('[data-act=fillSample][data-u=admin]'); await pg.click('[data-form=login] button[type=submit]');
+  await pg.waitForSelector('[data-act=chooseArea][data-k=acct]'); await pg.click('[data-act=chooseArea][data-k=acct]'); await wait(800);
+  await pg.click('nav.side a[href="#contacts"]'); await wait(500);
+  const h = await pg.$('[data-act=histOpen], [data-act=hist]'); console.log('hist btn', !!h);
+  const btns = await pg.$$eval('[data-act]', a => [...new Set(a.map(x => x.dataset.act))].filter(x => /hist/i.test(x))); console.log(btns.join(','));
+  await pg.click(`[data-act=${btns[0]}]`); await wait(500);
+  await pg.click('[data-act=histJournal]'); await wait(800);
+  const txt = (await pg.textContent('#view')).replace(/\s+/g, ' '); assert(/Journal history:/.test(txt), 'journal report shown: ' + txt.slice(0, 200)); assert(/JE-\d+/.test(txt), 'entries listed');
+  assert(await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scroll');
+  await pg.selectOption('#r-party', ''); await wait(400); assert(/Choose a customer or supplier/.test(await pg.textContent('#view')), 'prompt when none chosen');
+  await pg.click('nav.side a[href="#journal"]'); await wait(500);
+  const opt = await pg.$('[data-act=toggleJ]'); if (opt) { await pg.click('[data-act=toggleJ]'); await wait(300); }
+  assert(await pg.$('#jf-party'), 'journal form has the optional contact field');
+  await br.close(); srv.kill(); console.log('party journal ui:', errs.length ? 'ERRORS ' + errs.join(' | ') : 'ok'); process.exit(errs.length ? 1 : 0);
+})().catch(e => { console.error('FAIL', e.message); srv.kill(); process.exit(1); });

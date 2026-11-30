@@ -1,2 +1,116 @@
-# TCN-Accounting-System
-Simply... AS built for TCN
+# TCN Accounting System
+
+Accounting and payroll for **TCN Interior Solution, Inc.**, built for an acoustic materials supplier: panels, damping felts and silence booths, with projects and suppliers such as Techpanel, BASWA acoustic and Soundbox.
+
+No dependencies to install. It needs **Node.js 22.13 or newer** only. Data is kept in a SQLite file on the server's disk.
+
+## Run it
+
+```
+node server.js          # then open http://localhost:3000
+```
+
+The first visit shows a setup page. The account you create becomes the administrator. Tick "sample business" to look around first, then clear it under Overview or Setup.
+
+Environment variables: `PORT` (3000), `HOST` (127.0.0.1; use 0.0.0.0 when hosted), `DATA_DIR` (./data), `TRUST_PROXY=1` when behind a proxy such as Render, `SECURE_COOKIES=1` to force Secure cookies.
+
+## What it does
+
+- **Double-entry books** with a Philippine chart of accounts; every invoice, bill, payment, stock movement and payroll run posts its own balanced entry. Posted entries are never edited, only reversed or voided.
+- **VAT**: 12% (changeable), prices with or without VAT, zero-rated and VAT-exempt lines, sales and purchases journals, quarterly VAT summary. Can be switched off if the business is not VAT-registered.
+- **Withholding tax**: EWT withheld from suppliers on bills (schedule for the monthly return) and CWT / BIR 2307 withheld by customers on payments (creditable schedule).
+- **Customer down payments** held as a liability and applied against invoices.
+- **Inventory** with moving-average cost, stock cards, automatic cost of goods sold, opening stock and adjustments, brand field for Techpanel / BASWA / Soundbox.
+- **Projects**: tag invoices, bills and entries; project profitability report.
+- **Quotations and purchase orders**: no entries until converted into an invoice or bill. Quotations and orders can be edited, accepted or declined, and printed.
+- **Credit notes and supplier credits**: per line, with optional return to stock; VAT and withholding tax reports net them automatically.
+- **Reorder alerts**: set a reorder level per item; low stock shows on the Overview and the inventory page.
+- **Cash flow statement**: grouped into operating, investing and financing, and checked against the cash and bank accounts.
+- **Year or period comparison** of the income statement.
+- **BIR working schedules**: monthly VAT and withholding summary, SLS and SLP listings (with CSV), SAWT, and printable working copies of 2307 for tax you withheld. These help you prepare the official forms; they are not the filed forms.
+- **Project budget vs actual** and a printable client statement per project.
+- **Close the books**: an administrator sets a closing date; nothing dated on or before it can be posted, voided or reversed.
+- **Document numbering**: set the prefix and next number for invoices, bills, quotations, POs, delivery receipts and credit notes.
+- **Accruals**: record an expense that belongs to this period but is paid later. It posts on its date, is reversed by one click when due (for example on 1 January), and can be settled when the bill arrives. Reminders for accruals ready to reverse and for payment due dates appear on the Overview.
+- **Bulk depreciation**: one journal entry per month, with a line per asset (tag and name in the line memo) and one credit to accumulated depreciation.
+- **Print 2307**: a button on paid bills with withholding, and per supplier per quarter from Contacts.
+- **Foreign currency**: invoices and bills can be made in one of 20 currencies at a rate you enter. The books stay in pesos at that rate; the foreign amount is kept on the document. On payment you enter the foreign amount and that day's rate, and the exchange gain (4910) or loss (6910) is posted. Limits: no month-end revaluation of open items, and credit notes, quotes, purchase orders, recurring documents and imports are peso-only.
+- **Loans and cash advances (Payroll > Loans and advances)**: record an SSS loan, a Pag-IBIG loan or a cash advance for an employee, with the amount and the deduction each pay. Every pay run deducts it automatically from the start date, shows it on the payslip and reduces the balance; the last deduction is only what is left. SSS and Pag-IBIG deductions are credited to the loan liability account until you remit them. A cash advance can post the cash going out against Employee advances. Voiding a run puts the balances back. You can skip the automatic deductions for one employee in a run, or stop a loan.
+- **Quotation, Sales order, Job order, PO**: an accepted quotation can become a Sales order or a Job order (Sales tab), or open a purchase order form with the same lines for you to price. Each links back to the quotation. A Sales order or a completed Job order converts to the invoice, which closes the quotation. Nothing posts until the invoice. A quotation that has a sales or job order cannot also be invoiced directly, so nothing is billed twice. Progress billing remains on quotations only.
+- **HR area and time clock**: after signing in, anyone with both Accounting and HR access picks which area to open (and can switch from the top bar). Payroll now lives in the HR area, together with:
+  - **My time**: each person clocks in and out themselves (server clock, Asia/Manila by default), sees their own recent days, and requests leave. Employees with no Accounting access land here directly. Employees also see and print their own payslips here once a run is posted (they never see anyone else's).
+  - **Time records** (HR): a cutoff overview for every employee with days worked, absences, late and undertime minutes, overtime and holiday pay; edit or add a day, import time records from CSV, export CSV.
+  - **Location and face check**: in **Time settings**, HR can turn on location and/or a face photo when employees time in or out (off, asked but optional, or required), and can set the work site and an allowed distance. Each time in or out then keeps the place (with a map link) and the photo, and is marked "Outside site" when beyond the allowed distance. Phones ask for permission; camera and location work only on a secure (https) address. Photos and locations are visible to HR and to the employee only. Before turning this on, tell employees what is collected and why (Data Privacy Act of 2012).
+  - **Employee photo and ID number**: the employee form has a photo and an ID number; the photo shows in the employee list and on the time records. Photos are stored in the database and included in the backup.
+  - **Approvals** (HR): overtime is only paid once approved (or reduced); leave requests are approved or declined.
+  - **Time settings**: shift start and end, break, grace period, rest days, minimum overtime, holidays; each employee can have their own shift.
+  - **Fill from time records** on a new pay run sets absences, late minutes, overtime hours, holiday work and rest-day premium for every employee for the cutoff. Every box can still be changed before posting.
+  - Limits: day shifts only, one in and out per day, no night differential, rest-day work is paid as a premium on the daily rate.
+- **Sales role**: a user with the Sales role sees only Sales (quotations) and Projects. The server gives them a cut-down copy of the books: customers, items without costs, quotations, projects and revenue accounts. They receive no ledger, invoices, bills, stock costs or payroll, and the server refuses any other action. They can create and edit quotations and projects, and mark quotations accepted or declined. Add them in Team with the role "Sales".
+- **Multiple warehouses**: stock is held per warehouse. Sales and purchases say which one to use, and stock can be moved between them without changing the books or the cost.
+- **Serial and batch numbers**: mark an item as serial-tracked (booths, pods) or batch-tracked (felts, panels). Receipts, sales, credit notes and transfers record the numbers, a serial can never be sold twice, and each number has a history.
+- **Progress billing**: bill a service quotation in stages (for example 30% / 40% / 30%). The stages always add up to the quotation. Quotations with stocked items are invoiced normally so stock and cost of sales are recorded.
+- **File attachments**: attach PDFs, pictures, Word, Excel, CSV or text files (3 MB each) to invoices, bills and quotations. They are included in the backup.
+- **Payroll holiday calendar**: a starter list of the usual holidays, editable, with regular and special holiday pay entered in each run.
+- **Leave ledger**: yearly leave credits per employee, paid and unpaid leave, balances and the cash value of unused days.
+- **Year-end tax adjustment**: annual tax due against tax withheld per employee, with printable BIR Form 2316 data sheets.
+- **Dashboard and alerts**: the Overview shows what needs attention (overdue invoices, bills due, low stock, projects over budget, BIR dates), a six month trend, customers to chase with a ready-to-send reminder message, and upcoming BIR due dates.
+- **Projects**: tag any invoice, bill, quotation, purchase order, journal entry, stock issue or payroll run with a project. The Projects tab shows, for each project, everything linked to it (sales, purchases, other costs, stock issued with serials, files), revenue, cost, profit, margin, budget used, and a client statement.
+- **Cost centers**: administrators add them in Setup. They can be set on every entry (and per journal line), and the "Profit by cost center" report reconciles to the income statement.
+- **Print invoices and bills** (with a clear note that official BIR invoices must come from your registered system), **statements of account** per customer, and what you owe each supplier, from the Customers & suppliers page.
+- **Sales receipt**: tick "Paid on the spot" on a new invoice or bill to record the sale or expense and its payment in one step.
+- **Recurring**: make any invoice, bill or journal entry repeat (rent, retainers). Nothing posts by itself: due items show on the Overview and are created with one click.
+- **Find**: one search across invoices, bills, quotations, journal entries, contacts, items and projects.
+- **Change project or cost center** on a posted invoice, bill, quotation or journal entry without reversing it. Closed periods stay protected.
+- **Reissue and replacement** (administrators): Reissue cancels an invoice or bill that has no payments and issues a replacement with a new number. The cancelled number stays on record and is never reused, both documents show the link, and the reason is saved. A cancelled document can also get a replacement later.
+- **Double-issue protection**: the same supplier invoice number from the same supplier, or the same customer, date and total, is refused unless you tick "This is not a duplicate". A document can be replaced only once, and a quotation or PO can be converted only once.
+- **Contacts**: mobile number and email, supporting documents (2303 and others), and a full transaction history per customer or supplier, and per item (purchases and sales).
+- **Delivery receipts**: add photos of the signed receipt or delivery, shown on the list and printed on the receipt. Bills carry a PO number, and a bill made from a PO takes the PO number.
+- **Import data** (administrators): bulk-load customers and suppliers, inventory items, chart of accounts and journal entries (such as opening balances) from CSV. Download a template, preview exactly what will be added, skipped or rejected (with row numbers), and import. All or nothing, duplicates are skipped. Employees can be imported too (name and rate required; people already on file are skipped); this one is for people with payroll access.
+- **Fixed assets**: register equipment, vehicles and furniture, post straight-line depreciation at month end (one click, with undo for the latest month), sell or dispose with the gain or loss posted, and see a register that is checked against the ledger. Older assets can be entered with the months already depreciated.
+- **VAT override** on invoices and bills: keep the automatic 12%, enter a different percentage, or type the exact VAT shown on the document. Credit notes follow the document's VAT.
+- **Go-live checklist** in Setup (administrators), and `DEPLOY.md` with step-by-step Render instructions.
+- **Delivery receipts**: record and print what was delivered against an invoice, with a signature block.
+- **Landed cost**: add freight, duties and brokerage to the cost of the stock from a supplier bill.
+- **Bank reconciliation**: tick lines against the statement, or match from a statement CSV, then lock them as cleared.
+- **Item photos**: add a picture to any inventory item; it is shrunk in the browser, stored in the database and included in backups.
+- **Interface**: grouped side menu (a Menu button on phones), quick actions on the Overview, and a light/dark button that remembers your choice.
+- **Reports**: trial balance, income statement with gross profit, balance sheet, VAT, withholding schedules, receivables and payables aging, stock valuation. All download as CSV. **Customer or supplier journal history** lists every entry tied to a contact, including hand-typed journal entries where you chose the optional Customer or supplier field. **Accountant pack (ZIP)** downloads every report as CSV, plus the journal lines and chart of accounts for the chosen period, in one file for your external accountant. **Customer or supplier journal history** lists every journal entry created from one contact's invoices or bills, payments, credit notes and accruals (and their reversals) for the dates you choose; it is also opened from the **Journal entries** button on a contact's history. Entries typed by hand in the journal are not tied to a contact.
+- **Payroll**: employees (monthly or daily rate), semi-monthly or monthly runs, SSS, PhilHealth and Pag-IBIG, BIR withholding tax, overtime, late and absences, loans and advances, 13th month pay (tax-exempt up to ₱90,000), printable payslips, remittance summary, posting to the books and a pay step.
+
+## People and access
+
+Each person has their own login. Roles: **Viewer** (read), **Staff** (post invoices, bills, payments, stock, entries), **Admin** (also void and reverse, accounts, people, settings, backups). Each person also gets **Accounting**, **HR (own time)** and **HR manager** (payroll) checkboxes in Team, plus a link to their employee record for the time clock. **Payroll access** (HR manager) is a separate checkbox per person, because salaries are sensitive; admins always have it. People without it cannot see payroll data, and the server refuses their requests (not just the interface). Every entry shows who posted it, and Team shows a recent activity log.
+
+## Deploying (about 30 users)
+
+**Render**: create a Web Service from this folder or a Git repo with the Dockerfile. Choose the **Starter** plan (about $7 a month), not Free, add a **Disk** (1 GB is plenty) mounted at `/data`, and set `DATA_DIR=/data`. The Dockerfile already sets `HOST=0.0.0.0` and `TRUST_PROXY=1`. HTTPS is provided by Render.
+
+**Docker anywhere**: `docker build -t tcn . && docker run -d -p 3000:3000 -v tcn-data:/data tcn`, behind HTTPS.
+
+**Your own VPS**: run `node server.js` under systemd or pm2, put Caddy or nginx in front for HTTPS, set `TRUST_PROXY=1`.
+
+Never run it on a platform whose disk is wiped on restart; that would lose the books.
+
+## Data and backups
+
+The database is `DATA_DIR/tcn-accounting.db` (WAL mode, fully synchronous writes). A consistent copy is written to `DATA_DIR/backups/` every day and the last 14 are kept. Admins can also download a full backup (books and payroll, as JSON) under Setup and restore from one; a backup that does not balance is refused. **Also copy backups off the server regularly**, since backups on the same disk do not protect against losing the disk. Backup files contain salaries; keep them private.
+
+## Security notes
+
+Passwords are hashed with scrypt; sessions use HttpOnly cookies; state-changing requests need a custom header (CSRF); repeated failed logins are throttled; all money is held in whole centavos. Use HTTPS in production. Uploaded files are content-checked (no disguised programs, macros or active PDFs) and attachments are download-only; pages escape all typed text; the first-run setup can be locked with `SETUP_CODE`. This is not an antivirus, so keep each PC's own antivirus on. See `SECURITY.md` for the full list, the limits, and the operator checklist.
+
+## Please confirm with your accountant
+
+- Rates in the system were reviewed in November 2026: SSS 15% (5% employee, 10% employer) on salary credits ₱5,000 to ₱35,000 plus EC; PhilHealth 5% on ₱10,000 to ₱100,000 shared equally; Pag-IBIG 2% each on up to ₱10,000; BIR withholding tables; 13th month exemption ₱90,000. These change. Check them each January and when an agency announces a new schedule.
+- **Not included**: posting the year-end tax adjustment (the annualization and 2316 data sheets show the figures, but you settle the difference yourself, and pay from a previous employer is not added), income tax and MCIT computation, the filed forms themselves (2550Q, 1601-C, 0619-E, SAWT and so on). Holiday dates in the starter list must be checked against each year's proclamation. The reports give the figures to prepare them.
+- Computerized books may need **BIR registration** (and permit to use loose-leaf or computerized accounting records). Invoices must still follow BIR rules (registered printed or electronic invoices).
+- This tool is not a substitute for professional tax advice.
+
+## Tests
+
+`npm test` runs the accounting engine, payroll and API tests. `node smoke-client.js` and `node hr-ui-test.js` drive the interface in a browser; it needs Playwright, which is development-only.
+
+## Trying it on a Windows PC (sample environment)
+
+Install Node.js 22.13 or newer once, unzip this folder, and double-click `Start TCN Sample.bat`. It runs the system only on that computer (127.0.0.1), keeps its data in a `sample-data` folder, and opens the browser. The login screen shows six ready-made sample accounts (administrator, accountant, sales, hr, employee, viewer). Click one to fill it in, then Sign in. Delete `sample-data` to start again. Sample mode refuses to run unless it is limited to that computer, because the sample passwords are published here. This is for demonstrations; use the Render deployment (see `DEPLOY.md`) for real company data.
