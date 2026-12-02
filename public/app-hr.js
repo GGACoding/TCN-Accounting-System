@@ -1,10 +1,15 @@
 /* ===== HR area: choose-where-to-go page, My time, Time records, Approvals, Time settings ===== */
 let HRME = null, PTOK = '';
-ui.hr = { emp: '', per: '', edit: null, lf: null, imp: null, ts: null, otm: {} };
+ui.hr = { emp: '', per: '', edit: null, mi: null, lf: null, imp: null, ts: null, otm: {} };
 
-const AREA_TABS = { hr: ['mytime', 'timerec', 'approvals', 'payroll', 'timeset'] };
-const areaOf = tab => (AREA_TABS.hr.includes(tab) ? 'hr' : 'acct');
-const NAV_HR = [['', [['mytime', 'My time', 'clock'], ['timerec', 'Time records', 'list'], ['approvals', 'Approvals', 'check'], ['payroll', 'Payroll', 'people'], ['timeset', 'Time settings', 'gear']]]];
+const AREA_TABS = { hr: ['timerec', 'approvals', 'payroll', 'timeset'], emp: ['mytime', 'myslips', 'myleave', 'myinfo'], teams: ['tracker'], chat: ['chat'] };
+const areaOf = tab => (AREA_TABS.hr.includes(tab) ? 'hr' : AREA_TABS.emp.includes(tab) ? 'emp' : AREA_TABS.teams.includes(tab) ? 'teams' : AREA_TABS.chat.includes(tab) ? 'chat' : 'acct');
+const areasOf = () => [ME.acct && 'acct', ME.hr && canPayroll() && 'hr', ME.hr && 'emp', ME.acct && 'teams'].filter(Boolean);
+const NAV_TEAMS = [['', [['tracker', 'Project tracker', 'list']]]];
+const NAV_CHAT = [['', [['chat', 'Messages', 'chat']]]];
+const NAV_BY_AREA = { acct: () => NAV, hr: () => NAV_HR, emp: () => NAV_EMP, teams: () => NAV_TEAMS, chat: () => NAV_CHAT };
+const NAV_EMP = [['', [['mytime', 'My time', 'clock'], ['myslips', 'My payslips', 'sales'], ['myleave', 'Leave requests', 'flag'], ['myinfo', 'My information', 'people']]]];
+const NAV_HR = [['', [['timerec', 'Time records', 'list'], ['approvals', 'Approvals', 'check'], ['payroll', 'Payroll', 'people'], ['timeset', 'Time settings', 'gear']]]];
 const TK_CHIP = { present: ['good', 'Present'], absent: ['bad', 'Absent'], 'rest day': ['', 'Rest day'], holiday: ['acc', 'Holiday'], leave: ['acc', 'Paid leave'], 'unpaid leave': ['warn', 'Unpaid leave'], incomplete: ['warn', 'No time out'], future: ['', ''] };
 
 function cutoffOf(date, schedule) {
@@ -77,22 +82,27 @@ function viewGateway() {
   const first = (ME.name || '').split(' ')[0];
   return `<div class="gate"><h1>Hello, ${esc(first)}</h1><p class="muted">Where would you like to go?</p>
     <div class="gate-grid">
-      <button class="gate-card" data-act="chooseArea" data-k="acct">${icon('book')}<b>Accounting</b><span>Sales, purchases, inventory, projects, journal, reports and the books.</span></button>
-      <button class="gate-card" data-act="chooseArea" data-k="hr">${icon('people')}<b>HR and payroll</b><span>Time in and out, time records, leave, approvals and payroll.</span></button>
+      ${ME.acct ? `<button class="gate-card" data-act="chooseArea" data-k="acct">${icon('book')}<b>Accounting</b><span>Sales, purchases, inventory, projects, journal, reports and the books.</span></button>` : ''}
+      ${ME.hr ? `<button class="gate-card" data-act="chooseArea" data-k="emp">${icon('clock')}<b>Employee</b><span>Time in and out, your payslips, leave requests and your own information.</span></button>` : ''}
+      ${ME.hr && canPayroll() ? `<button class="gate-card" data-act="chooseArea" data-k="hr">${icon('people')}<b>HR and payroll</b><span>Time records, approvals, payroll and time settings for the whole team.</span></button>` : ''}
+      ${ME.acct ? `<button class="gate-card" data-act="chooseArea" data-k="teams">${icon('list')}<b>Teams</b><span>Project tracker: tasks, owners, due dates, a board and a timeline for each job.</span></button>` : ''}
     </div></div>`;
 }
 
 /* ---- My time ---- */
-function viewMyTime() {
-  const head = (t) => `<div class="pagehead"><div><h1>My time</h1><p>${t}</p></div></div>`;
-  if (!ME.empId) return head('Your login is not linked to an employee record yet, so there is nothing to clock. Ask HR or an administrator to link it on the Team page.');
+function empPage(title, sub, build) {
+  const head = t => `<div class="pagehead"><div><h1>${title}</h1><p>${t}</p></div></div>`;
+  if (!ME.empId) return head('Your login is not linked to an employee record yet, so there is nothing to show here. Ask HR or an administrator to link it on the Team page.');
   if (!HRME) { loadHrMe().then(render); return head('Loading…'); }
   if (!HRME.linked) return head(esc(HRME.error || 'Your login is not linked to an employee record yet. Ask HR to link it.'));
   const h = HRME, P = h.payroll, e = P.employees[0], now = h.now, rec = findDtr(P, e.id, now.date), per = cutoffOf(now.date, h.schedule);
   const sum = dtrSummary(P, e.id, per.from, per.to, now.date), t = sum.totals, rows = sum.rows.filter(r => r.status !== 'future').reverse();
   const canIn = !(rec && rec.in), canOut = !!(rec && rec.in && !rec.out);
   const lreq = (P.lreq || []).slice().reverse(), b = h.balance, lf = ui.hr.lf;
-  return `${head('Time in when you start and time out when you finish. The time comes from the company clock, not your device.')}
+  return head(sub) + build({ h, P, e, now, rec, per, sum, t, rows, canIn, canOut, lreq, b, lf });
+}
+function viewMyTime() {
+  return empPage('My time', 'Time in when you start and time out when you finish. The time comes from the company clock, not your device.', ({ h, P, e, now, rec, per, sum, t, rows, canIn, canOut }) => `
     <section class="panel stack"><div class="clockbox"><div><div class="muted small">${esc(dayLabel(now.date))} · company time</div><div class="bigtime">${esc(now.time)}</div>
       <div class="small">${rec && rec.in ? 'Timed in <b>' + esc(rec.in) + '</b>' : 'Not timed in yet'}${rec && rec.out ? ' · timed out <b>' + esc(rec.out) + '</b>' : ''}</div>
       <div class="muted small">Your schedule: ${esc(h.shift.start)} to ${esc(h.shift.end)}, rest day ${h.shift.restDays.map(d => DAY_NAMES[d]).join(' and ')}</div></div>
@@ -101,15 +111,61 @@ function viewMyTime() {
     <section class="panel stack"><h2>This cutoff: ${esc(cutoffLabel(per))}</h2>
       <div class="totals"><span>Days present <b>${t.present}</b></span><span>Absent <b>${t.absent}</b></span><span>Late <b>${t.lateMin} min</b></span><span>Undertime <b>${t.utMin} min</b></span><span>Overtime approved <b>${minTxt(t.otApprovedMin)}</b></span>${t.otPendingMin ? `<span>Overtime waiting <b>${minTxt(t.otPendingMin)}</b></span>` : ''}</div>
       ${t.incomplete.length ? `<div class="chip warn">${t.incomplete.length} day(s) without a time out. Tell HR so they can correct it.</div>` : ''}
-      <div class="tblbox"><table style="min-width:560px"><thead><tr><th>Day</th><th>In</th><th>Out</th><th>Status</th><th>Late / undertime</th><th>Overtime</th></tr></thead><tbody>${rows.map(r => dayRowHTML(r, false)).join('') || '<tr><td colspan="6" class="empty">Nothing yet this cutoff.</td></tr>'}</tbody></table></div></section>
-    <section class="panel stack"><h2>My payslips</h2>${(h.slips || []).length ? `<div class="tblbox"><table style="min-width:420px"><thead><tr><th>Period</th><th>Pay date</th><th class="r">Net pay</th><th></th></tr></thead><tbody>${h.slips.map(r => `<tr><td>${esc(r.label)}<div class="small muted">${fmtDate(r.from)} to ${fmtDate(r.to)}</div></td><td>${fmtDate(r.payDate)}</td><td class="num">${num(r.slips[0].net)}</td><td><button class="btn ghost" data-act="mySlip" data-id="${esc(r.id)}">View and print</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Your payslips appear here after HR posts each payroll run.</p>'}</section>
+      <div class="tblbox"><table style="min-width:560px"><thead><tr><th>Day</th><th>In</th><th>Out</th><th>Status</th><th>Late / undertime</th><th>Overtime</th></tr></thead><tbody>${rows.map(r => dayRowHTML(r, false)).join('') || '<tr><td colspan="6" class="empty">Nothing yet this cutoff.</td></tr>'}</tbody></table></div></section>`);
+}
+const MI_FIELDS = ['mobile', 'email', 'address', 'birthdate', 'emName', 'emPhone', 'emRel'];
+function viewMyInfo() {
+  return empPage('My information', 'Keep your contact details and photo up to date. HR sees what you save here.', ({ e }) => {
+    const c = e.contact || {}; if (!ui.hr.mi) ui.hr.mi = Object.assign({ photo: undefined }, ...MI_FIELDS.map(k => ({ [k]: c[k] || '' })));
+    const f = ui.hr.mi, shown = f.photo ? `<img class="avatar big" alt="New photo" src="${esc(f.photo)}">` : e.photoV && f.photo !== '' ? `<img class="avatar big" alt="Current photo" src="/api/pic/pe-${esc(e.id)}?v=${Number(e.photoV)}">` : `<span class="avatar big ph" aria-hidden="true">${esc((e.name || '?').trim().slice(0, 1).toUpperCase())}</span>`;
+    const has = f.photo || (e.photoV && f.photo !== ''), ro = (l, v) => `<div style="display:flex;flex-direction:column;gap:2px"><span class="muted small">${l}</span><b>${v ? esc(v) : '<span class="muted">Not set</span>'}</b></div>`;
+    return `<form class="panel stack" data-form="myinfo" novalidate><h2>Photo and contact details</h2>
+      <div class="f"><span>Your photo</span><div class="row" style="align-items:center">${shown}<label class="btn ghost" for="mi-photo" style="cursor:pointer">${has ? 'Change photo' : 'Choose photo'}</label><input id="mi-photo" type="file" accept="image/*" hidden>${has ? '<button type="button" class="btn ghost" data-act="miPhotoClear">Remove</button>' : ''}</div></div>
+      <div class="grid2"><label class="f" for="mi-mobile">Mobile number<input id="mi-mobile" type="tel" inputmode="tel" value="${esc(f.mobile)}" data-bind="hr.mi.mobile" placeholder="0917 123 4567" autocomplete="tel"></label>
+        <label class="f" for="mi-email">Personal email<input id="mi-email" type="email" value="${esc(f.email)}" data-bind="hr.mi.email" autocomplete="email"></label>
+        <label class="f" for="mi-bd">Birth date<input id="mi-bd" type="date" value="${esc(f.birthdate)}" data-bind="hr.mi.birthdate"></label></div>
+      <label class="f" for="mi-addr">Home address<input id="mi-addr" value="${esc(f.address)}" data-bind="hr.mi.address" autocomplete="street-address"></label>
+      <h2 style="margin-top:6px">In case of emergency</h2>
+      <div class="grid2"><label class="f" for="mi-emn">Contact person<input id="mi-emn" value="${esc(f.emName)}" data-bind="hr.mi.emName"></label>
+        <label class="f" for="mi-emp">Their number<input id="mi-emp" type="tel" inputmode="tel" value="${esc(f.emPhone)}" data-bind="hr.mi.emPhone"></label>
+        <label class="f" for="mi-emr">Relationship<input id="mi-emr" value="${esc(f.emRel)}" data-bind="hr.mi.emRel" placeholder="Spouse, parent, sibling…"></label></div>
+      ${ui.err && ui.errWhere !== 'mf' ? `<div class="err" role="alert">${esc(ui.err)}</div>` : ''}
+      <div class="row"><button class="btn" type="submit">Save my information</button></div></form>
+    <section class="panel stack"><h2>Employment details</h2><p class="muted small" style="margin:0">These come from HR. If something is wrong, ask HR to correct it.</p>
+      <div class="grid2">${ro('Name', e.name)}${ro('Employee number', e.no)}${ro('Position', e.position)}${ro('Date hired', e.hired ? fmtDate(e.hired) : '')}${ro('TIN', e.tin)}${ro('SSS number', e.sssNo)}${ro('PhilHealth number', e.phicNo)}${ro('Pag-IBIG number', e.hdmfNo)}</div></section>
+    ${myFilesPanel(e)}`; });
+}
+const DOC_KINDS = { training: 'Training certificate', bir2316: 'BIR 2316', other: 'Other file' };
+function myFilesPanel(e) {
+  if (!ui.hr.mf) ui.hr.mf = { kind: 'training' }; const docs = e.docs || [], sz = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+  return `<section class="panel stack"><h2>My files</h2><p class="muted small" style="margin:0">Keep your training certificates, BIR 2316 and other files here. Only you and HR can open them. PDF, pictures, Word, Excel, CSV or text, up to 3 MB each.</p>
+    ${docs.length ? `<div class="tblbox"><table style="min-width:460px"><thead><tr><th>File</th><th>Type</th><th>Added</th><th></th></tr></thead><tbody>${docs.map(d => `<tr><td style="overflow-wrap:anywhere"><a href="/api/empfile/${esc(d.id)}" download="${esc(d.name)}">${esc(d.name)}</a><div class="small muted">${sz(d.size)}</div></td><td>${esc(DOC_KINDS[d.kind] || 'Other file')}</td><td>${d.at ? fmtDate(d.at) : ''}</td><td><button type="button" class="btn ghost sm" data-act="mfDelete" data-id="${esc(d.id)}" aria-label="Delete ${esc(d.name)}">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No files yet.</p>'}
+    ${ui.err && ui.errWhere === 'mf' ? `<div class="err" role="alert">${esc(ui.err)}</div>` : ''}
+    <div class="row" style="align-items:flex-end"><label class="f" for="mf-kind" style="min-width:200px">What is it?<select id="mf-kind" data-bind="hr.mf.kind">${Object.entries(DOC_KINDS).map(([k, l]) => `<option value="${k}" ${ui.hr.mf.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="btn ghost" for="mf-file" style="cursor:pointer">Upload a file</label><input id="mf-file" type="file" hidden></div></section>`;
+}
+function uploadMyFile(el) {
+  const file = el.files && el.files[0]; el.value = ''; if (!file) return; ui.errWhere = 'mf';
+  const ext = (file.name.split('.').pop() || '').toLowerCase(), type = ATT_MIME[ext];
+  if (!type) { ui.err = 'That file type is not allowed. Use PDF, pictures, Word, Excel, CSV or text.'; render(); return; }
+  if (file.size > 3 * 1024 * 1024) { ui.err = 'Files can be up to 3 MB.'; render(); return; }
+  const rd = new FileReader();
+  rd.onload = async () => { const b64 = String(rd.result).split(',')[1] || ''; ui.err = ''; if (await hrOp('hr.addMyFile', { kind: ui.hr.mf.kind, name: file.name, type, data: b64 }, 'File added')) { ui.err = ''; render(); } };
+  rd.onerror = () => { ui.err = 'The file could not be read.'; render(); }; rd.readAsDataURL(file);
+}
+function viewMySlips() {
+  return empPage('My payslips', 'Every payroll run that HR has posted for you. Open one to view and print it.', ({ h }) => `
+    <section class="panel stack"><h2>Payslips</h2>${(h.slips || []).length ? `<div class="tblbox"><table style="min-width:420px"><thead><tr><th>Period</th><th>Pay date</th><th class="r">Net pay</th><th></th></tr></thead><tbody>${h.slips.map(r => `<tr><td>${esc(r.label)}<div class="small muted">${fmtDate(r.from)} to ${fmtDate(r.to)}</div></td><td>${fmtDate(r.payDate)}</td><td class="num">${num(r.slips[0].net)}</td><td><button class="btn ghost" data-act="mySlip" data-id="${esc(r.id)}">View and print</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Your payslips appear here after HR posts each payroll run.</p>'}</section>`);
+}
+function viewMyLeave() {
+  return empPage('Leave requests', 'Ask for leave and follow the answer from HR.', ({ b, lf, lreq }) => `
     <section class="panel stack"><h2>Leave</h2><div class="totals"><span>Paid leave left this year <b>${b.left}</b> of ${b.credit} days</span><span>Used <b>${b.paid}</b></span>${b.unpaid ? `<span>Without pay <b>${b.unpaid}</b></span>` : ''}</div>
       ${lf ? `<form class="stack" data-form="hrleave" novalidate><div class="grid2"><label class="f" for="lv-d">First day of leave<input id="lv-d" type="date" value="${esc(lf.date)}" data-bind="hr.lf.date"></label>
         <label class="f" for="lv-n">Number of days<input id="lv-n" class="mono" inputmode="decimal" value="${esc(lf.days)}" data-bind="hr.lf.days" placeholder="1 or 0.5"></label>
         <label class="f" for="lv-t">Type<select id="lv-t" data-bind="hr.lf.type">${Object.entries(LEAVE_TYPES).map(([k, l]) => `<option value="${k}" ${lf.type === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="f" for="lv-note">Reason (optional)<input id="lv-note" value="${esc(lf.note)}" data-bind="hr.lf.note"></label></div>
         <div class="row"><button class="btn" type="submit">Send request</button><button type="button" class="btn ghost" data-act="hrLeaveClose">Cancel</button></div></form>` : '<div class="row"><button class="btn" data-act="hrLeaveNew">Request leave</button></div>'}
-      ${lreq.length ? `<div class="tblbox"><table style="min-width:480px"><thead><tr><th>From</th><th>Days</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${lreq.map(q => `<tr><td>${fmtDate(q.date)}</td><td class="num">${q.days}</td><td>${esc(LEAVE_TYPES[q.type])}</td><td><span class="chip ${q.status === 'approved' ? 'good' : q.status === 'declined' ? 'bad' : 'warn'}">${q.status === 'pending' ? 'Waiting for HR' : q.status === 'approved' ? 'Approved' : 'Declined'}</span>${q.reason ? `<div class="small muted">${esc(q.reason)}</div>` : ''}</td><td>${q.status === 'pending' ? `<button class="btn ghost sm" data-act="hrLeaveCancel" data-id="${q.id}">Cancel</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}</section>`;
+      ${lreq.length ? `<div class="tblbox"><table style="min-width:480px"><thead><tr><th>From</th><th>Days</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${lreq.map(q => `<tr><td>${fmtDate(q.date)}</td><td class="num">${q.days}</td><td>${esc(LEAVE_TYPES[q.type])}</td><td><span class="chip ${q.status === 'approved' ? 'good' : q.status === 'declined' ? 'bad' : 'warn'}">${q.status === 'pending' ? 'Waiting for HR' : q.status === 'approved' ? 'Approved' : 'Declined'}</span>${q.reason ? `<div class="small muted">${esc(q.reason)}</div>` : ''}</td><td>${q.status === 'pending' ? `<button class="btn ghost sm" data-act="hrLeaveCancel" data-id="${q.id}">Cancel</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}</section>`);
 }
 function dayRowHTML(r, edit) {
   const c = TK_CHIP[r.status] || ['', r.status], rec = r.rec;
@@ -216,8 +272,10 @@ function fillFromTime() {
 }
 
 const HR_ACTIONS = {
-  chooseArea: b => { ui.area = b.dataset.k; try { sessionStorage.setItem('tcn_area', ui.area); } catch (e) { /* ignore */ } ui.tab = ''; resetUi(); computeTabs(); const first = TABS[0] ? TABS[0][0] : 'overview'; go(first); if (ui.area === 'hr' && ME.empId) loadHrMe().then(render); },
-  switchArea: () => { ui.area = ui.area === 'hr' ? 'acct' : 'hr'; try { sessionStorage.setItem('tcn_area', ui.area); } catch (e) { /* ignore */ } ui.tab = ''; resetUi(); computeTabs(); go(TABS[0] ? TABS[0][0] : 'overview'); if (ui.area === 'hr' && ME.empId) loadHrMe().then(render); },
+  miPhotoClear: () => { ui.hr.mi.photo = ''; render(); },
+  mfDelete: async b => { ui.errWhere = 'mf'; await hrOp('hr.deleteMyFile', { id: b.dataset.id }, 'File deleted'); },
+  chooseArea: b => { ui.area = b.dataset.k; try { sessionStorage.setItem('tcn_area', ui.area); } catch (e) { /* ignore */ } ui.tab = ''; resetUi(); computeTabs(); const first = TABS[0] ? TABS[0][0] : 'overview'; go(first); if (ui.area === 'emp' && ME.empId) loadHrMe().then(render); },
+  switchArea: () => { ui.area = null; ui.tab = ''; resetUi(); try { sessionStorage.removeItem('tcn_area'); } catch (e) { /* ignore */ } render(); window.scrollTo(0, 0); },
   mySlip: b => { const r = HRME && (HRME.slips || []).find(x => x.id === b.dataset.id); if (r) printHTML(payslipHTML(r, r.slips[0])); },
   tsHere: async () => { try { const g = await getGeo(true); ui.hr.ts.lat = String(Math.round(g.lat * 1e6) / 1e6); ui.hr.ts.lng = String(Math.round(g.lng * 1e6) / 1e6); if (!Number(ui.hr.ts.radius)) ui.hr.ts.radius = '150'; ui.err = ''; } catch (e) { ui.err = e.message; } render(); },
   hrIn: () => hrClock('in'), hrOut: () => hrClock('out'),
@@ -241,6 +299,7 @@ const HR_ACTIONS = {
   fillTime: () => fillFromTime(),
 };
 const HR_FORMS = {
+  myinfo: async () => { ui.errWhere = ''; const f = ui.hr.mi, a = {}; MI_FIELDS.forEach(k => { a[k] = f[k]; }); if (f.photo !== undefined) a.photo = f.photo; if (await hrOp('hr.saveMyInfo', a, 'Your information was saved')) { ui.hr.mi = null; render(); } },
   hrleave: async () => { const f = ui.hr.lf; if (await hrOp('hr.requestLeave', { date: f.date, days: Number(f.days), type: f.type, note: f.note }, 'Leave requested')) { ui.hr.lf = null; render(); } },
   hrdtr: async () => { const f = ui.hr.edit; if (await op('hr.saveDtr', { emp: ui.hr.emp, date: f.date, in: f.in.trim(), out: f.out.trim(), note: f.note, otApproved: f.ot === '' ? undefined : Number(f.ot) }, 'Time record saved')) { ui.hr.edit = null; render(); } },
   timeset: async () => { const f = ui.hr.ts; if (await op('hr.saveTimeSettings', { start: f.start.trim(), end: f.end.trim(), breakMin: Number(f.breakMin), graceMin: Number(f.graceMin), otMin: Number(f.otMin), restDays: Object.keys(f.rest).filter(d => f.rest[d]).map(Number), tz: f.tz.trim(), loc: f.loc, photo: f.photo, lat: f.lat.trim(), lng: f.lng.trim(), radius: Number(f.radius) || 0 }, 'Time settings saved')) { ui.hr.ts = null; render(); } },

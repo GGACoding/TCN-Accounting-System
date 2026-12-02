@@ -75,6 +75,8 @@ Environment variables: `PORT` (3000), `HOST` (127.0.0.1; use 0.0.0.0 when hosted
 - **Bank reconciliation**: tick lines against the statement, or match from a statement CSV, then lock them as cleared.
 - **Item photos**: add a picture to any inventory item; it is shrunk in the browser, stored in the database and included in backups.
 - **Interface**: grouped side menu (a Menu button on phones), quick actions on the Overview, and a light/dark button that remembers your choice.
+- **Employee** (its own tile): everyone with an HR login sees My time (time in and out, this cutoff), My payslips, Leave requests, and My information, where they keep their mobile number, email, address, birth date, emergency contact and photo up to date. TIN and SSS, PhilHealth and Pag-IBIG numbers are shown read-only; HR corrects them. **HR and payroll** is now only for payroll managers: time records, approvals, payroll and time settings. HR can also see and edit the contact details on the employee record. My information also has **My files**: they can upload training certificates, their BIR 2316 and other files (PDF, pictures, Word, Excel, CSV or text, up to 3 MB each). Only that employee and payroll/HR users can open them. Files are stored in the database and included in backups.
+- **Teams** (its own tile after sign-in, next to Accounting and HR and payroll) holds the **Project tracker**: plan the work behind each job. Tasks have an owner, start and due dates, status, priority, one level of subtasks and an optional "starts after" link. View them as a list, a board (To do, In progress, In review, Done) or a timeline (Gantt) with arrows between linked tasks. Each project shows its progress. The Sales role can use it, along with Staff and Administrators; Viewers can look but not change. Tasks are kept in the books database and are included in backups.
 - **Reports**: trial balance, income statement with gross profit, balance sheet, VAT, withholding schedules, receivables and payables aging, stock valuation. All download as CSV. **Customer or supplier journal history** lists every entry tied to a contact, including hand-typed journal entries where you chose the optional Customer or supplier field. **Accountant pack (ZIP)** downloads every report as CSV, plus the journal lines and chart of accounts for the chosen period, in one file for your external accountant. **Customer or supplier journal history** lists every journal entry created from one contact's invoices or bills, payments, credit notes and accruals (and their reversals) for the dates you choose; it is also opened from the **Journal entries** button on a contact's history. Entries typed by hand in the journal are not tied to a contact.
 - **Payroll**: employees (monthly or daily rate), semi-monthly or monthly runs, SSS, PhilHealth and Pag-IBIG, BIR withholding tax, overtime, late and absences, loans and advances, 13th month pay (tax-exempt up to ₱90,000), printable payslips, remittance summary, posting to the books and a pay step.
 
@@ -114,3 +116,22 @@ Passwords are hashed with scrypt; sessions use HttpOnly cookies; state-changing 
 ## Trying it on a Windows PC (sample environment)
 
 Install Node.js 22.13 or newer once, unzip this folder, and double-click `Start TCN Sample.bat`. It runs the system only on that computer (127.0.0.1), keeps its data in a `sample-data` folder, and opens the browser. The login screen shows six ready-made sample accounts (administrator, accountant, sales, hr, employee, viewer). Click one to fill it in, then Sign in. Delete `sample-data` to start again. Sample mode refuses to run unless it is limited to that computer, because the sample passwords are published here. This is for demonstrations; use the Render deployment (see `DEPLOY.md`) for real company data.
+
+## Messages
+
+The **Messages** button at the top of every screen opens a messenger for everyone who has a login. Pick a person for a direct message, or use groups. **Everyone** is a group that includes every login. Anyone can make a group (**New group**) and choose who is in it; the person who made it, or an administrator, can rename it, change its members or delete it. A number on the button shows unread messages, and new messages appear within a few seconds while the page is open.
+
+To remind someone about a task, open the task in **Teams > Project tracker** and press **Remind <name>**. It opens a message to the owner with the task attached; they can tap the task to jump to the tracker.
+
+Messages are kept in the same database as everything else (the last 3,000 per conversation). They are **not** part of the backup file, so keep using the automatic database backups on the server. Only the people in a conversation can read it; administrators cannot read other people's direct messages through the app.
+
+## Install on a phone (app icon)
+
+The system can be installed like an app, with no app store. It needs the secure (https) address, which the camera and location also need.
+
+- **Android (Chrome):** open the address, tap the three dots, then **Install app** (or **Add to Home screen**).
+- **iPhone (Safari):** open the address, tap **Share**, then **Add to Home Screen**.
+- **Computer (Chrome or Edge):** click the install icon at the right end of the address bar.
+
+It then opens full screen with the TCN icon. Data stays on the server; if the phone has no connection the app shows a "Can't reach the server" page and nothing is stored on the phone. Updates reach everyone the next time they open the app. Push notifications for new messages when the app is closed are not included.
+

@@ -54,8 +54,8 @@ function newState(opts) {
   return {
     v: 2, example: false,
     settings: { name: opts.name || 'TCN Interior Solution, Inc.', tin: '', address: '', currency: opts.currency || 'PHP', vatRegistered: true, vatRate: 12, defaults: Object.assign({}, DEFAULT_CODES), lockDate: '', prefixes: Object.assign({}, DEFAULT_PREFIXES), budgets: {} },
-    accounts, entries: [], docs: [], parties: [], items: [], moves: [], orders: [], recons: [], warehouses: [{ id: 'w1', name: 'Main warehouse', active: true }], attach: [], costCenters: [], projects: [], recurring: [], assets: [], accruals: [],
-    seq: { acct: accounts.length, je: 0, inv: 0, bill: 0, doc: 0, ent: 0, party: 0, item: 0, move: 0, order: 0, quote: 0, po: 0, dr: 0, cn: 0, scn: 0, recon: 0, wh: 1, attach: 0, cc: 0, proj: 0, rec: 0, fa: 0, acr: 0 },
+    accounts, entries: [], docs: [], parties: [], items: [], moves: [], orders: [], recons: [], warehouses: [{ id: 'w1', name: 'Main warehouse', active: true }], attach: [], costCenters: [], projects: [], tasks: [], recurring: [], assets: [], accruals: [],
+    seq: { acct: accounts.length, je: 0, inv: 0, bill: 0, doc: 0, ent: 0, party: 0, item: 0, move: 0, order: 0, quote: 0, po: 0, dr: 0, cn: 0, scn: 0, recon: 0, wh: 1, attach: 0, cc: 0, proj: 0, task: 0, rec: 0, fa: 0, acr: 0 },
   };
 }
 
@@ -837,6 +837,53 @@ function saveProject(s, a) {
   }
   s.seq.proj = (s.seq.proj || 0) + 1; const x = Object.assign({ id: 'p' + s.seq.proj }, f); s.projects.push(x); return x;
 }
+/* ---- Project tracker: tasks under a project, with owner, dates, status, priority, one level of subtasks and one predecessor ---- */
+const TASK_STATUS = { todo: 'To do', doing: 'In progress', review: 'In review', done: 'Done' };
+const TASK_PRIORITY = { low: 'Low', normal: 'Normal', high: 'High' };
+function saveTask(s, a) {
+  s.tasks = s.tasks || [];
+  const proj = (s.projects || []).find(p => p.id === a.projectId); if (!proj) throw new Error('Choose a project for this task.');
+  const title = String(a.title || '').trim(); if (!title) throw new Error('Enter the task name.'); if (title.length > 200) throw new Error('That task name is too long.');
+  if (a.start && !validDate(a.start)) throw new Error('Enter a valid start date.'); if (a.due && !validDate(a.due)) throw new Error('Enter a valid due date.');
+  if (a.start && a.due && a.due < a.start) throw new Error('The due date is before the start date.');
+  const status = TASK_STATUS[a.status] ? a.status : 'todo', priority = TASK_PRIORITY[a.priority] ? a.priority : 'normal';
+  const x = a.id ? s.tasks.find(t => t.id === a.id) : null; if (a.id && !x) throw new Error('Task not found.');
+  let parentId = String(a.parentId || '');
+  if (parentId) {
+    const par = s.tasks.find(t => t.id === parentId);
+    if (!par || par.projectId !== proj.id) throw new Error('The parent task must be in the same project.');
+    if (par.parentId) throw new Error('A subtask cannot have its own subtasks. Pick a main task as the parent.');
+    if (x && x.id === parentId) throw new Error('A task cannot be its own parent.');
+    if (x && s.tasks.some(t => t.parentId === x.id)) throw new Error('This task has subtasks, so it cannot become a subtask itself.');
+  }
+  let after = String(a.after || '');
+  if (after) {
+    const pre = s.tasks.find(t => t.id === after);
+    if (!pre || pre.projectId !== proj.id) throw new Error('The task it follows must be in the same project.');
+    if (x) { if (x.id === after) throw new Error('A task cannot follow itself.'); const seen = new Set([x.id]); let cur = pre; while (cur) { if (seen.has(cur.id)) throw new Error('That would make the tasks follow each other in a circle.'); seen.add(cur.id); cur = cur.after ? s.tasks.find(t => t.id === cur.after) : null; } }
+  }
+  const f = { projectId: proj.id, parentId, title, notes: String(a.notes || '').trim().slice(0, 1000), assignee: String(a.assignee || '').trim().slice(0, 40), status, priority, start: a.start || '', due: a.due || '', after };
+  if (x) { Object.assign(x, f); return x; }
+  s.seq.task = (s.seq.task || 0) + 1; const t = Object.assign({ id: 'k' + s.seq.task }, f); s.tasks.push(t); return t;
+}
+function setTaskStatus(s, id, status) {
+  const t = (s.tasks || []).find(x => x.id === id); if (!t) throw new Error('Task not found.'); if (!TASK_STATUS[status]) throw new Error('Choose a status.');
+  t.status = status; return t;
+}
+function deleteTask(s, id) {
+  const t = (s.tasks || []).find(x => x.id === id); if (!t) throw new Error('Task not found.');
+  const gone = new Set([id].concat(s.tasks.filter(x => x.parentId === id).map(x => x.id)));
+  s.tasks = s.tasks.filter(x => !gone.has(x.id)); s.tasks.forEach(x => { if (gone.has(x.after)) x.after = ''; });
+  return t;
+}
+function projectTasks(s, projectId) {
+  const all = (s.tasks || []).filter(t => t.projectId === projectId), tops = all.filter(t => !t.parentId);
+  const key = t => (t.start || t.due || '9999') + t.id.padStart(6, '0');
+  tops.sort((a, b) => key(a).localeCompare(key(b)));
+  const out = []; tops.forEach(t => { out.push(t); all.filter(c => c.parentId === t.id).sort((a, b) => key(a).localeCompare(key(b))).forEach(c => out.push(c)); });
+  const done = all.filter(t => t.status === 'done').length;
+  return { list: out, total: all.length, done, pct: all.length ? Math.round(done * 100 / all.length) : 0 };
+}
 function projectList(s) {
   const reg = new Map((s.projects || []).map(p => [p.name, p])); const names = new Set(projectNames(s).concat(Array.from(reg.keys()), Object.keys(s.settings.budgets || {})));
   const bud = new Map(budgetReport(s).map(r => [r.project, r]));
@@ -1090,6 +1137,17 @@ function buildExample(today) {
   s.orders.forEach(o => { o.cc = o.project ? ccInst.id : o.kind === 'quote' ? ccSales.id : ccAdm.id; });
   s.entries.forEach(e => { const d = e.docId ? s.docs.find(x => x.id === e.docId) : null; e.cc = d ? d.cc : e.source === 'payroll' ? ccAdm.id : e.project ? ccInst.id : ''; });
   Array.from(new Set(s.docs.map(d => d.project).concat(s.orders.map(o => o.project)).filter(Boolean))).forEach(n => { const inv = s.docs.find(d => d.project === n && d.kind === 'invoice') || s.orders.find(o => o.project === n); saveProject(s, { name: n, customer: inv ? inv.party : '', status: 'active', manager: 'Project lead' }); });
+  /* sample project tasks, dated around today */
+  s.projects.slice(0, 2).forEach((pr, i) => {
+    const D = n => addDays(today, n + i * 3), T = (o) => saveTask(s, Object.assign({ projectId: pr.id }, o));
+    const a = T({ title: 'Site measurement and survey', assignee: 'sales', status: 'done', priority: 'normal', start: D(-14), due: D(-10) });
+    const b = T({ title: 'Prepare and send quotation', assignee: 'sales', status: 'done', priority: 'high', start: D(-9), due: D(-5), after: a.id });
+    const c = T({ title: 'Customer approval and down payment', assignee: 'accountant', status: 'doing', priority: 'high', start: D(-4), due: D(3), after: b.id });
+    T({ title: 'Collect the down payment', assignee: 'accountant', status: 'doing', start: D(-2), due: D(3), parentId: c.id });
+    const d = T({ title: 'Order acoustic panels from supplier', assignee: 'admin', status: 'todo', priority: 'normal', start: D(4), due: D(8), after: c.id });
+    T({ title: 'Delivery to site', assignee: 'admin', status: 'todo', start: D(9), due: D(16), after: d.id });
+    T({ title: 'Installation and handover', assignee: 'sales', status: 'todo', priority: 'high', start: D(17), due: D(24), after: d.id });
+  });
   /* sample fixed assets, depreciated through last month */
   { const ym = ymOf(today), bank = acctByCode(s, '1020').id;
     saveAsset(s, { name: 'Panel saw and installation tool set', acct: acctByCode(s, '1420').id, cost: toCents(180000), salvage: 0, life: 36, date: ymAdd(ym, -4) + '-05', location: 'Warehouse', acquire: 'post', paidFrom: bank });
@@ -1480,6 +1538,6 @@ function importRows(s, kind, table) {
   return res;
 }
 
-if (typeof module !== 'undefined') module.exports = { partyJournal, zipFiles, importMoney, importDate, followUpOrder, TYPES, TYPE_LABEL, NORMAL, EWT_PRESETS, DEFAULT_CODES, rnd, q3, toCents, isoDate, addDays, validDate, daysBetween, newState, acctByCode, acctById, acctLabel, dAcct, controlIds, expenseGroup, validateLines, manualEntryCheck, postEntry, reverseEntry, addAccount, ensureParty, saveParty, stockOf, issueCost, saveItem, adjustStock, calcDoc, docBalance, docStatus, createDoc, recordPayment, receiveDeposit, voidDoc, openBalance, totalsByAccount, natBalance, trialBalance, incomeStatement, balanceSheet, ledgerFor, vatSummary, withholdingSchedules, aging, stockValuation, stockCard, projectProfit, projectNames, integrity, buildExample, DEFAULT_PREFIXES, prefixOf, setLockDate, setNumbering, lowStock, setBudget, budgetReport, projectStatement, cashAccountIds, cashFlow, priorRange, incomeCompare, monthRanges, monthlyTax, slsp, certs2307, isSale, nextNo, createCredit, saveOrder, setOrderStatus, checkCc, ccName, saveCostCenter, costCenterReport, PROJECT_STATUS, saveProject, projectList, projectDetail, dashboard, filingReminders, convertOrder, progressBill, whList, whName, resolveWh, whStock, whBreakdown, parseTracking, cleanTracking, trackedStock, trackHistory, saveWarehouse, transferStock, DEFAULT_WH, deliveredQty, createDelivery, landedCost, clearedKeys, bankLines, reconBalance, saveRecon, deleteRecon, IMPORT_KINDS, importRows, partyHistory, itemHistory, cleanPhone, cleanEmail, CURRENCIES, fxAccts, saveAccrual, reverseAccrual, settleAccrual, cancelAccrual, accrualsDueForReversal, accrualReminders };
+if (typeof module !== 'undefined') module.exports = { TASK_STATUS, TASK_PRIORITY, saveTask, setTaskStatus, deleteTask, projectTasks, partyJournal, zipFiles, importMoney, importDate, followUpOrder, TYPES, TYPE_LABEL, NORMAL, EWT_PRESETS, DEFAULT_CODES, rnd, q3, toCents, isoDate, addDays, validDate, daysBetween, newState, acctByCode, acctById, acctLabel, dAcct, controlIds, expenseGroup, validateLines, manualEntryCheck, postEntry, reverseEntry, addAccount, ensureParty, saveParty, stockOf, issueCost, saveItem, adjustStock, calcDoc, docBalance, docStatus, createDoc, recordPayment, receiveDeposit, voidDoc, openBalance, totalsByAccount, natBalance, trialBalance, incomeStatement, balanceSheet, ledgerFor, vatSummary, withholdingSchedules, aging, stockValuation, stockCard, projectProfit, projectNames, integrity, buildExample, DEFAULT_PREFIXES, prefixOf, setLockDate, setNumbering, lowStock, setBudget, budgetReport, projectStatement, cashAccountIds, cashFlow, priorRange, incomeCompare, monthRanges, monthlyTax, slsp, certs2307, isSale, nextNo, createCredit, saveOrder, setOrderStatus, checkCc, ccName, saveCostCenter, costCenterReport, PROJECT_STATUS, saveProject, projectList, projectDetail, dashboard, filingReminders, convertOrder, progressBill, whList, whName, resolveWh, whStock, whBreakdown, parseTracking, cleanTracking, trackedStock, trackHistory, saveWarehouse, transferStock, DEFAULT_WH, deliveredQty, createDelivery, landedCost, clearedKeys, bankLines, reconBalance, saveRecon, deleteRecon, IMPORT_KINDS, importRows, partyHistory, itemHistory, cleanPhone, cleanEmail, CURRENCIES, fxAccts, saveAccrual, reverseAccrual, settleAccrual, cancelAccrual, accrualsDueForReversal, accrualReminders };
 if (typeof module !== 'undefined') Object.assign(module.exports, { statementOfAccount, RECUR_EVERY, nextOccurrence, saveRecurring, deleteRecurring, recurringDue, runRecurring, reclassify });
 if (typeof module !== 'undefined') Object.assign(module.exports, { ASSET_LIFE, ymOf, ymIdx, ymAdd, monthEnd, ymLabel, assetMonthAmount, assetAccum, saveAsset, deleteAsset, pendingDepreciation, runDepreciation, undoDepreciation, disposeAsset, assetRegister, depreciationSchedule });

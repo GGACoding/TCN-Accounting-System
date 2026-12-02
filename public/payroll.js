@@ -67,6 +67,16 @@ function ytdBasic(P, empId, year) {
 }
 
 /* ---- Employees ---- */
+/* Contact details an employee can keep up to date themselves. */
+function cleanContact(c) {
+  c = c && typeof c === 'object' ? c : {}; const t = (v, n) => String(v || '').trim().slice(0, n);
+  const out = { mobile: t(c.mobile, 30), email: t(c.email, 100), address: t(c.address, 250), birthdate: t(c.birthdate, 10), emName: t(c.emName, 100), emPhone: t(c.emPhone, 30), emRel: t(c.emRel, 40) };
+  if (out.birthdate && !PC.validDate(out.birthdate)) throw new Error('Enter a valid birth date.');
+  if (out.birthdate && out.birthdate > new Date().toISOString().slice(0, 10)) throw new Error('The birth date cannot be in the future.');
+  if (out.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.email)) throw new Error('Enter a valid email address.');
+  return out;
+}
+function saveMyInfo(P, empId, a) { const e = P.employees.find(x => x.id === empId); if (!e) throw new Error('Employee not found.'); e.contact = cleanContact(a); return e; }
 function saveEmployee(P, a) {
   const name = (a.name || '').trim(); if (!name) throw new Error('Enter the employee name.');
   const rateType = a.rateType === 'daily' ? 'daily' : 'monthly';
@@ -80,6 +90,7 @@ function saveEmployee(P, a) {
     sss: a.sss !== false, phic: a.phic !== false, hdmf: a.hdmf !== false, mwe: !!a.mwe, status: a.status === 'inactive' ? 'inactive' : 'active',
   };
   if (rec.hired && !PC.validDate(rec.hired)) throw new Error('Enter a valid hire date.');
+  if (a.contact) rec.contact = cleanContact(a.contact);
   if (a.id) { const e = P.employees.find(x => x.id === a.id); if (!e) throw new Error('Employee not found.'); Object.assign(e, rec); return e; }
   P.seq.emp++; const e = Object.assign({ id: 'p' + P.seq.emp }, rec); if (!e.no) e.no = 'E-' + String(P.seq.emp).padStart(3, '0'); P.employees.push(e); return e;
 }
@@ -303,4 +314,4 @@ function buildExamplePayroll(s, today) {
   return P;
 }
 
-if (typeof module !== 'undefined') module.exports = { importEmployees, PAY_DEFAULTS, THIRTEENTH_EXEMPT, newPayroll, sssMonthly, phicMonthly, hdmfMonthly, whtOn, monthlyEq, dailyRate, computeSlip, computeThirteenth, ytdBasic, saveEmployee, saveSettings, runTotals, postRun, payRun, voidRun, LOAN_KINDS, loanDue, saveLoan, cancelLoan, remittances, buildExamplePayroll, HOLIDAY_TYPES, saveHoliday, deleteHoliday, starterHolidays, loadStarterHolidays, holidaysIn, LEAVE_TYPES, leaveEntitlement, leaveBalances, saveLeave, deleteLeave, unpaidLeaveDays, ANNUAL_TAX, annualTax, annualize };
+if (typeof module !== 'undefined') module.exports = { saveMyInfo, cleanContact, importEmployees, PAY_DEFAULTS, THIRTEENTH_EXEMPT, newPayroll, sssMonthly, phicMonthly, hdmfMonthly, whtOn, monthlyEq, dailyRate, computeSlip, computeThirteenth, ytdBasic, saveEmployee, saveSettings, runTotals, postRun, payRun, voidRun, LOAN_KINDS, loanDue, saveLoan, cancelLoan, remittances, buildExamplePayroll, HOLIDAY_TYPES, saveHoliday, deleteHoliday, starterHolidays, loadStarterHolidays, holidaysIn, LEAVE_TYPES, leaveEntitlement, leaveBalances, saveLeave, deleteLeave, unpaidLeaveDays, ANNUAL_TAX, annualTax, annualize };

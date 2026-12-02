@@ -475,4 +475,18 @@ ok(C.integrity(JSON.parse(JSON.stringify(ex))).ok, 'round trip');
   const r = C.reverseEntry(s, e.id, today); ok(r.partyId === cu.id, 'the reversal keeps the contact');
   const e2 = C.postEntry(s, { date: today, memo: 'no contact', lines: [{ acct: bank.id, debit: 100, credit: 0 }, { acct: cap.id, debit: 0, credit: 100 }] }); ok(!e2.partyId && !C.partyJournal(s, cu.id, '2000-01-01', '2100-01-01').entries.some(x => x.id === e2.id), 'entry without a contact is not listed');
   assert.throws(() => C.postEntry(s, { date: today, memo: 'x', partyId: 'nope', lines: [{ acct: bank.id, debit: 1, credit: 0 }, { acct: cap.id, debit: 0, credit: 1 }] }), /not found/); n++; }
+{ const s = C.buildExample(today), pr = s.projects[0];
+  ok(s.tasks.length >= 7 && s.tasks.every(t => s.projects.some(p => p.id === t.projectId)), 'example has sample tasks under real projects');
+  const a = C.saveTask(s, { projectId: pr.id, title: 'A', start: '2030-01-01', due: '2030-01-05' }), b = C.saveTask(s, { projectId: pr.id, title: 'B', after: a.id, parentId: '', start: '2030-01-06', due: '2030-01-09' });
+  ok(a.id !== b.id && b.after === a.id && a.status === 'todo' && a.priority === 'normal', 'tasks save with defaults and a predecessor');
+  assert.throws(() => C.saveTask(s, { id: a.id, projectId: pr.id, title: 'A', after: b.id }), /circle/); n++;
+  assert.throws(() => C.saveTask(s, { id: a.id, projectId: pr.id, title: 'A', after: a.id }), /follow itself/); n++;
+  assert.throws(() => C.saveTask(s, { projectId: pr.id, title: 'x', start: '2030-02-02', due: '2030-02-01' }), /before the start/); n++;
+  assert.throws(() => C.saveTask(s, { projectId: pr.id, title: '' }), /task name/); n++;
+  assert.throws(() => C.saveTask(s, { projectId: 'zz', title: 'x' }), /Choose a project/); n++;
+  const sub = C.saveTask(s, { projectId: pr.id, title: 'Sub', parentId: a.id }); assert.throws(() => C.saveTask(s, { projectId: pr.id, title: 'SubSub', parentId: sub.id }), /cannot have its own subtasks/); n++;
+  assert.throws(() => C.saveTask(s, { id: a.id, projectId: pr.id, title: 'A', parentId: b.id }), /has subtasks/); n++;
+  C.setTaskStatus(s, a.id, 'done'); const pt = C.projectTasks(s, pr.id); ok(pt.done >= 1 && pt.list.indexOf(sub) === pt.list.indexOf(a) + 1, 'progress counts done tasks and subtasks sit under their parent');
+  C.deleteTask(s, a.id); ok(!s.tasks.some(t => t.id === a.id || t.id === sub.id) && s.tasks.find(t => t.id === b.id).after === '', 'deleting a task removes its subtasks and clears links to it');
+  assert.throws(() => C.setTaskStatus(s, b.id, 'nope'), /Choose a status/); n++; }
 console.log('core: all', n, 'checks passed');

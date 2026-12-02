@@ -57,12 +57,19 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at TEXT NOT NULL, user_
     } catch (e) { db.exec('ROLLBACK'); throw e; }
     db.exec('PRAGMA foreign_keys = ON');
   } }
-const BOOK_T = { accounts: 'accounts', entries: 'entries', docs: 'docs', parties: 'parties', items: 'items', moves: 'moves', orders: 'orders', recons: 'recons', warehouses: 'warehouses', attach: 'attach', costCenters: 'cost_centers', projects: 'projects', recurring: 'recurring', assets: 'fixed_assets', accruals: 'accruals' };
+const BOOK_T = { accounts: 'accounts', entries: 'entries', docs: 'docs', parties: 'parties', items: 'items', moves: 'moves', orders: 'orders', recons: 'recons', warehouses: 'warehouses', attach: 'attach', costCenters: 'cost_centers', projects: 'projects', tasks: 'tasks', recurring: 'recurring', assets: 'fixed_assets', accruals: 'accruals' };
 const PAY_T = { employees: 'pay_employees', runs: 'pay_runs', holidays: 'pay_holidays', leaves: 'pay_leaves', loans: 'pay_loans', dtr: 'pay_dtr', lreq: 'pay_lreq' };
 for (const t of Object.values(BOOK_T).concat(Object.values(PAY_T))) db.exec('CREATE TABLE IF NOT EXISTS ' + t + '(id TEXT PRIMARY KEY, n INTEGER NOT NULL, data TEXT NOT NULL)');
 db.exec('CREATE TABLE IF NOT EXISTS item_images (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
 db.exec('CREATE TABLE IF NOT EXISTS attach_data (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
 db.exec('CREATE TABLE IF NOT EXISTS pics (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
+db.exec('CREATE TABLE IF NOT EXISTS emp_files (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
+db.exec(`CREATE TABLE IF NOT EXISTS chat_channels(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, created_by INTEGER, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_members(channel TEXT NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(channel, user_id));
+CREATE TABLE IF NOT EXISTS chat_msgs(seq INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, user_id INTEGER NOT NULL, text TEXT NOT NULL, task_id TEXT, task_title TEXT, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS chat_msgs_ch ON chat_msgs(channel, seq);
+CREATE TABLE IF NOT EXISTS chat_reads(user_id INTEGER NOT NULL, channel TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(user_id, channel));`);
+db.prepare("INSERT OR IGNORE INTO chat_channels(id,name,kind,created_by,created_at) VALUES('all','Everyone','all',NULL,?)").run(Date.now());
 { const cols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
   if (!cols.includes('can_acct')) db.exec('ALTER TABLE users ADD COLUMN can_acct INTEGER NOT NULL DEFAULT 1');
   if (!cols.includes('can_hr')) { db.exec('ALTER TABLE users ADD COLUMN can_hr INTEGER NOT NULL DEFAULT 0'); db.exec('UPDATE users SET can_hr=1 WHERE can_payroll=1'); }
@@ -83,7 +90,7 @@ function loadAll() {
     const s = { v: 2, example: !!getMeta('example'), settings, seq: getMeta('seq') };
     for (const [k, t] of Object.entries(BOOK_T)) s[k] = loadTable(t);
     s.accounts.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
-    s.seq = Object.assign({ order: 0, quote: 0, po: 0, dr: 0, cn: 0, scn: 0, recon: 0, wh: 1, attach: 0, cc: 0, proj: 0 }, s.seq);
+    s.seq = Object.assign({ order: 0, quote: 0, po: 0, dr: 0, cn: 0, scn: 0, recon: 0, wh: 1, attach: 0, cc: 0, proj: 0, task: 0 }, s.seq);
     if (!s.warehouses.length) s.warehouses.push({ id: 'w1', name: 'Main warehouse', active: true });
     db.prepare('DELETE FROM attach_data WHERE id NOT IN (' + (s.attach.map(a => "'" + a.id.replace(/[^A-Za-z0-9]/g, '') + "'").join(',') || "''") + ')').run(); STATE = s;
     const p = { v: 1, settings: getMeta('pay_settings') || payroll.PAY_DEFAULTS, seq: Object.assign({ emp: 0, run: 0, hol: 0, leave: 0, loan: 0, dtr: 0, lreq: 0 }, getMeta('pay_seq') || {}) };
@@ -181,6 +188,9 @@ const docArgs = (a) => ({ kind: a.kind, party: str(a.party, 150), tin: str(a.tin
 function empOf(p, u) { const e = u.emp_id && p.employees.find(x => x.id === u.emp_id && x.status === 'active'); if (!e) bad('Your login is not linked to an employee record. Ask HR to link it.'); return e; }
 const OPS = {
   saveCostCenter: { need: 'admin', run: (s, a) => core.saveCostCenter(s, { id: str(a.id, 20), name: str(a.name, 50), active: a.active }).name },
+  saveTask: { need: 'staff', run: (s, a) => core.saveTask(s, { id: str(a.id, 20), projectId: str(a.projectId, 20), parentId: str(a.parentId, 20), title: str(a.title, 200), notes: str(a.notes, 1000), assignee: str(a.assignee, 40), status: str(a.status, 12), priority: str(a.priority, 12), start: str(a.start, 10), due: str(a.due, 10), after: str(a.after, 20) }).title },
+  setTaskStatus: { need: 'staff', run: (s, a) => { const t = core.setTaskStatus(s, str(a.id, 20), str(a.status, 12)); return t.title + ' – ' + core.TASK_STATUS[t.status]; } },
+  deleteTask: { need: 'staff', run: (s, a) => core.deleteTask(s, str(a.id, 20)).title },
   saveProject: { need: 'staff', run: (s, a) => core.saveProject(s, { id: str(a.id, 20), name: str(a.name, 100), customer: str(a.customer, 150), status: str(a.status, 12), start: str(a.start, 10), end: str(a.end, 10), manager: str(a.manager, 80), notes: str(a.notes, 500) }).name },
   saveWarehouse: { need: 'admin', run: (s, a) => core.saveWarehouse(s, { id: str(a.id, 20), name: str(a.name, 60), active: a.active }).name },
   transferStock: { need: 'staff', run: (s, a) => { const r = core.transferStock(s, { itemId: str(a.itemId, 20), from: str(a.from, 20), to: str(a.to, 20), qty: N(a.qty), date: str(a.date, 10), tracking: arrOpt(a.tracking, 500).map(t => ({ no: str(t && t.no, 40), qty: N(t && t.qty) })) }); return r.qty + ' ' + r.item + ' from ' + r.from + ' to ' + r.to; } },
@@ -205,6 +215,17 @@ const OPS = {
   'payroll.cancelLoan': { need: 'payroll', pay: true, run: (s, a, p) => { payroll.cancelLoan(p, str(a.id, 20)); return 'Loan closed'; } },
   'hr.clockIn': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const pic = a.photo ? picCheck(a.photo, SELFIE_MAX) : null; const r = tk.clockIn(p, empOf(p, u), Date.now(), u.name, { geo: a.geo, pic: !!pic }); if (pic) setPic('s-' + r.id + '-in', pic); return 'Timed in ' + r.in; } },
   'hr.clockOut': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const pic = a.photo ? picCheck(a.photo, SELFIE_MAX) : null; const r = tk.clockOut(p, empOf(p, u), Date.now(), u.name, { geo: a.geo, pic: !!pic }); if (pic) setPic('s-' + r.id + '-out', pic); return 'Timed out ' + r.out; } },
+  'hr.saveMyInfo': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const e = empOf(p, u); payroll.saveMyInfo(p, e.id, { mobile: str(a.mobile, 30), email: str(a.email, 100), address: str(a.address, 250), birthdate: str(a.birthdate, 10), emName: str(a.emName, 100), emPhone: str(a.emPhone, 30), emRel: str(a.emRel, 40) }); if (a.photo === '') { delPic('pe-' + e.id); e.photoV = 0; } else if (typeof a.photo === 'string') { setPic('pe-' + e.id, picCheck(a.photo, FACE_MAX)); e.photoV = (e.photoV || 0) + 1; } return 'Your information was saved'; } },
+  'hr.addMyFile': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const e = empOf(p, u); const kind = ['training', 'bir2316', 'other'].includes(a.kind) ? a.kind : 'other';
+    const type = str(a.type, 120); if (!ATT_TYPES.has(type)) bad('That file type is not allowed. Use PDF, pictures, Word, Excel, CSV or text.');
+    const data = typeof a.data === 'string' ? a.data : ''; if (!data || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) bad('The file could not be read.');
+    const size = Math.floor(data.length * 3 / 4); if (size > ATT_MAX) bad('Files can be up to 3 MB.');
+    { const why = fileCheck(type, data); if (why) bad(why); }
+    e.docs = Array.isArray(e.docs) ? e.docs : []; if (e.docs.length >= 30) bad('You already have 30 files. Delete one first.');
+    const name = str(a.name, 120).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_') || 'file';
+    p.seq.edoc = (p.seq.edoc || 0) + 1; const id = 'q' + p.seq.edoc; e.docs.push({ id, kind, name, type, size, at: new Date().toISOString().slice(0, 10) });
+    db.prepare('INSERT INTO emp_files(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(id, data); return name + ' was added'; } },
+  'hr.deleteMyFile': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const e = empOf(p, u); const i = (e.docs || []).findIndex(d => d.id === str(a.id, 20)); if (i < 0) bad('File not found.'); const [d] = e.docs.splice(i, 1); db.prepare('DELETE FROM emp_files WHERE id=?').run(d.id); return d.name + ' was deleted'; } },
   'hr.requestLeave': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const q = tk.requestLeave(p, empOf(p, u), { date: str(a.date, 10), days: N(a.days), type: str(a.type, 10), note: str(a.note, 150), asked: new Date().toISOString().slice(0, 10) }); return 'Leave requested from ' + q.date; } },
   'hr.cancelLeaveReq': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { tk.cancelLeaveReq(p, empOf(p, u), str(a.id, 20)); return 'Leave request cancelled'; } },
   'hr.saveDtr': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const r = tk.saveDtr(p, { emp: str(a.emp, 20), date: str(a.date, 10), in: str(a.in, 5), out: str(a.out, 5), note: str(a.note, 150), otApproved: a.otApproved === undefined || a.otApproved === '' ? undefined : N(a.otApproved) }, u.name); return 'Time record ' + r.date; } },
@@ -268,8 +289,8 @@ const OPS = {
       Object.assign(s.settings, { name, tin: str(a.tin, 30).trim(), address: str(a.address, 300).trim(), currency: a.currency, vatRegistered: !!a.vatRegistered, vatRate: rate }); return 'Business settings';
     },
   },
-  clearBooks: { need: 'admin', pay: true, run: (s, a, p) => { db.exec('DELETE FROM item_images'); db.exec('DELETE FROM attach_data'); db.exec('DELETE FROM pics'); fresh(s, s.settings); Object.keys(p).forEach(k => delete p[k]); Object.assign(p, payroll.newPayroll()); return 'All books and payroll erased'; } },
-  loadExample: { need: 'admin', pay: true, run: (s, a, p) => { db.exec('DELETE FROM item_images'); db.exec('DELETE FROM attach_data'); db.exec('DELETE FROM pics'); const n = core.buildExample(core.isoDate(new Date())); const np = payroll.buildExamplePayroll(n, core.isoDate(new Date())); Object.keys(s).forEach(k => delete s[k]); Object.assign(s, n); Object.keys(p).forEach(k => delete p[k]); Object.assign(p, np); return 'Example business loaded'; } },
+  clearBooks: { need: 'admin', pay: true, run: (s, a, p) => { db.exec('DELETE FROM item_images'); db.exec('DELETE FROM attach_data'); db.exec('DELETE FROM pics'); db.exec('DELETE FROM emp_files'); fresh(s, s.settings); Object.keys(p).forEach(k => delete p[k]); Object.assign(p, payroll.newPayroll()); return 'All books and payroll erased'; } },
+  loadExample: { need: 'admin', pay: true, run: (s, a, p) => { db.exec('DELETE FROM item_images'); db.exec('DELETE FROM attach_data'); db.exec('DELETE FROM pics'); db.exec('DELETE FROM emp_files'); const n = core.buildExample(core.isoDate(new Date())); const np = payroll.buildExamplePayroll(n, core.isoDate(new Date())); Object.keys(s).forEach(k => delete s[k]); Object.assign(s, n); Object.keys(p).forEach(k => delete p[k]); Object.assign(p, np); return 'Example business loaded'; } },
   restore: {
     need: 'admin', pay: true, run: (s, a, p) => {
       const b = a.backup; if (!(b && b.format === 'tcn-accounting-backup' && b.books && b.payroll)) bad('This is not a TCN Accounting System backup.');
@@ -280,17 +301,19 @@ const OPS = {
       if (!core.integrity(bk).ok) bad('This backup does not balance, so it was not restored.');
       bk.orders = Array.isArray(bk.orders) ? bk.orders : []; bk.recons = Array.isArray(bk.recons) ? bk.recons : [];
       if (!(okArr(bk.orders, /^o\d+$/) && okArr(bk.recons, /^b\d+$/))) bad('The backup file is damaged.');
-      bk.seq = Object.assign({ order: 0, quote: 0, po: 0, dr: 0, cn: 0, scn: 0, recon: 0, wh: 1, attach: 0, cc: 0, proj: 0, rec: 0, fa: 0 }, bk.seq);
-      bk.warehouses = Array.isArray(bk.warehouses) && bk.warehouses.length ? bk.warehouses : [{ id: 'w1', name: 'Main warehouse', active: true }]; bk.attach = Array.isArray(bk.attach) ? bk.attach : []; bk.costCenters = Array.isArray(bk.costCenters) ? bk.costCenters : []; bk.projects = Array.isArray(bk.projects) ? bk.projects : []; bk.recurring = Array.isArray(bk.recurring) ? bk.recurring : []; bk.assets = Array.isArray(bk.assets) ? bk.assets : []; bk.accruals = Array.isArray(bk.accruals) ? bk.accruals : [];
-      if (!(okArr(bk.warehouses, /^w\d+$/) && okArr(bk.attach, /^t\d+$/) && okArr(bk.costCenters, /^c\d+$/) && okArr(bk.projects, /^p\d+$/) && okArr(bk.recurring, /^r\d+$/) && okArr(bk.assets, /^f\d+$/) && okArr(bk.accruals, /^ar\d+$/))) bad('The backup file is damaged.');
+      bk.seq = Object.assign({ order: 0, quote: 0, po: 0, dr: 0, cn: 0, scn: 0, recon: 0, wh: 1, attach: 0, cc: 0, proj: 0, task: 0, rec: 0, fa: 0 }, bk.seq);
+      bk.warehouses = Array.isArray(bk.warehouses) && bk.warehouses.length ? bk.warehouses : [{ id: 'w1', name: 'Main warehouse', active: true }]; bk.attach = Array.isArray(bk.attach) ? bk.attach : []; bk.costCenters = Array.isArray(bk.costCenters) ? bk.costCenters : []; bk.projects = Array.isArray(bk.projects) ? bk.projects : []; bk.tasks = Array.isArray(bk.tasks) ? bk.tasks : []; bk.recurring = Array.isArray(bk.recurring) ? bk.recurring : []; bk.assets = Array.isArray(bk.assets) ? bk.assets : []; bk.accruals = Array.isArray(bk.accruals) ? bk.accruals : [];
+      if (!(okArr(bk.warehouses, /^w\d+$/) && okArr(bk.attach, /^t\d+$/) && okArr(bk.costCenters, /^c\d+$/) && okArr(bk.projects, /^p\d+$/) && okArr(bk.tasks, /^k\d+$/) && okArr(bk.recurring, /^r\d+$/) && okArr(bk.assets, /^f\d+$/) && okArr(bk.accruals, /^ar\d+$/))) bad('The backup file is damaged.');
       py.holidays = Array.isArray(py.holidays) ? py.holidays : []; py.leaves = Array.isArray(py.leaves) ? py.leaves : []; py.loans = Array.isArray(py.loans) ? py.loans : []; py.dtr = Array.isArray(py.dtr) ? py.dtr : []; py.lreq = Array.isArray(py.lreq) ? py.lreq : []; py.seq = Object.assign({ hol: 0, leave: 0, loan: 0, dtr: 0, lreq: 0 }, py.seq);
       if (!(okArr(py.holidays, /^h\d+$/) && okArr(py.leaves, /^l\d+$/) && okArr(py.loans, /^ln\d+$/) && okArr(py.dtr, /^d\d+$/) && okArr(py.lreq, /^q\d+$/))) bad('The payroll part of the backup is damaged.');
-      db.exec('DELETE FROM item_images'); db.exec('DELETE FROM attach_data'); db.exec('DELETE FROM pics');
+      db.exec('DELETE FROM item_images'); db.exec('DELETE FROM attach_data'); db.exec('DELETE FROM pics'); db.exec('DELETE FROM emp_files');
       const adata = b.attachments && typeof b.attachments === 'object' ? b.attachments : {};
       bk.attach = bk.attach.filter(x => { const d = adata[x.id]; if (typeof d === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(d) && d.length <= Math.ceil(ATT_MAX * 4 / 3) + 4 && ATT_TYPES.has(x.type) && ATT_REFS[x.ref] && !fileCheck(x.type, d)) { db.prepare('INSERT INTO attach_data(id,data) VALUES(?,?)').run(x.id, d); return true; } return false; });
       const imgs = b.images && typeof b.images === 'object' ? b.images : {};
       bk.items.forEach(it => { const d = imgs[it.id]; if (it.img && typeof d === 'string' && d.length <= 300000 && IMG_RE.test(d) && !fileCheck(/^data:(image\/[a-z]+);/.exec(d)[1], d.split(',')[1])) db.prepare('INSERT INTO item_images(id,data) VALUES(?,?)').run(it.id, d); else it.img = 0; });
       { const pd = b.pics && typeof b.pics === 'object' ? b.pics : {}; for (const [id, d] of Object.entries(pd)) { if (PIC_ID.test(id) && typeof d === 'string' && d.length <= FACE_MAX && IMG_RE.test(d) && !fileCheck(/^data:(image\/[a-z]+);/.exec(d)[1], d.split(',')[1])) db.prepare('INSERT OR REPLACE INTO pics(id,data) VALUES(?,?)').run(id, d); } }
+      { const fd = b.empFiles && typeof b.empFiles === 'object' ? b.empFiles : {}; py.seq.edoc = py.seq.edoc || 0;
+        py.employees.forEach(e => { e.docs = (Array.isArray(e.docs) ? e.docs : []).filter(d => { const x = fd[d && d.id]; if (d && /^q\d+$/.test(d.id) && ATT_TYPES.has(d.type) && typeof x === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(x) && x.length <= Math.ceil(ATT_MAX * 4 / 3) + 4 && !fileCheck(d.type, x)) { db.prepare('INSERT OR REPLACE INTO emp_files(id,data) VALUES(?,?)').run(d.id, x); py.seq.edoc = Math.max(py.seq.edoc, Number(d.id.slice(1))); d.kind = ['training', 'bir2316', 'other'].includes(d.kind) ? d.kind : 'other'; d.name = str(d.name, 120); d.size = Number(d.size) || 0; d.at = str(d.at, 10); return true; } return false; }); }); }
       Object.keys(s).forEach(k => delete s[k]); Object.assign(s, bk); Object.keys(p).forEach(k => delete p[k]); Object.assign(p, py);
       return 'Backup restored (' + bk.entries.length + ' entries, ' + py.employees.length + ' employees)';
     },
@@ -301,7 +324,7 @@ const OPS = {
     if (r.errors.length) bad('Nothing was imported. ' + r.errors.length + ' row' + (r.errors.length > 1 ? 's' : '') + ' need fixing. Row ' + r.errors[0].row + ': ' + r.errors[0].msg);
     return 'import employees: ' + r.added + ' added, ' + r.skipped.length + ' skipped';
   } },
-  'payroll.saveEmployee': { need: 'payroll', pay: true, run: (s, a, p) => { const shift = tk.cleanShift(a.shift); const e = payroll.saveEmployee(p, { id: str(a.id, 20), name: str(a.name, 100), no: str(a.no, 20), position: str(a.position, 80), rateType: a.rateType, monthly: sInt(a.monthly), daily: sInt(a.daily), allowance: sInt(a.allowance), deminimis: sInt(a.deminimis), tin: str(a.tin, 30), sssNo: str(a.sssNo, 30), phicNo: str(a.phicNo, 30), hdmfNo: str(a.hdmfNo, 30), hired: str(a.hired, 10), leaveDays: a.leaveDays, sss: a.sss !== false, phic: a.phic !== false, hdmf: a.hdmf !== false, mwe: !!a.mwe, status: a.status }); if (shift) e.shift = shift; else delete e.shift; if (a.photo === '') { delPic('pe-' + e.id); e.photoV = 0; } else if (typeof a.photo === 'string') { setPic('pe-' + e.id, picCheck(a.photo, FACE_MAX)); e.photoV = (e.photoV || 0) + 1; } return e.no + ' ' + e.name; } },
+  'payroll.saveEmployee': { need: 'payroll', pay: true, run: (s, a, p) => { const shift = tk.cleanShift(a.shift); const e = payroll.saveEmployee(p, { id: str(a.id, 20), name: str(a.name, 100), no: str(a.no, 20), position: str(a.position, 80), rateType: a.rateType, monthly: sInt(a.monthly), daily: sInt(a.daily), allowance: sInt(a.allowance), deminimis: sInt(a.deminimis), tin: str(a.tin, 30), sssNo: str(a.sssNo, 30), phicNo: str(a.phicNo, 30), hdmfNo: str(a.hdmfNo, 30), hired: str(a.hired, 10), contact: a.contact && typeof a.contact === 'object' ? a.contact : undefined, leaveDays: a.leaveDays, sss: a.sss !== false, phic: a.phic !== false, hdmf: a.hdmf !== false, mwe: !!a.mwe, status: a.status }); if (shift) e.shift = shift; else delete e.shift; if (a.photo === '') { delPic('pe-' + e.id); e.photoV = 0; } else if (typeof a.photo === 'string') { setPic('pe-' + e.id, picCheck(a.photo, FACE_MAX)); e.photoV = (e.photoV || 0) + 1; } return e.no + ' ' + e.name; } },
   'payroll.saveSettings': { need: 'payroll', pay: true, run: (s, a, p) => { payroll.saveSettings(p, { factor: N(a.factor), schedule: a.schedule, govTiming: a.govTiming }); return 'Payroll settings'; } },
   'payroll.postRun': { need: 'payroll', pay: true, run: (s, a, p) => { const r = payroll.postRun(s, p, { type: a.type, from: str(a.from, 10), to: str(a.to, 10), payDate: str(a.payDate, 10), idx: N(a.idx), label: str(a.label, 100), project: str(a.project, 100), cc: str(a.cc, 20), inputs: cleanInputs(a.inputs) }); return r.label + ' (' + r.slips.length + ' employees)'; } },
   'payroll.payRun': { need: 'payroll', pay: true, run: (s, a, p) => { const r = payroll.payRun(s, p, { runId: str(a.runId, 20), date: str(a.date, 10), account: str(a.account, 20) }); return r.label; } },
@@ -309,7 +332,7 @@ const OPS = {
 };
 const canDo = (u, need) => need === 'payroll' ? (u.role !== 'sales' && (u.role === 'admin' || !!u.can_payroll)) : need === 'hr' ? hasHr(u) : RANK[u.role] >= RANK[need];
 /* The Sales role: quotations and projects only. It is given a cut-down copy of the books with no ledger, bills, costs, stock values or payroll. */
-const SALES_OPS = new Set(['saveOrder', 'setOrderStatus', 'saveProject']);
+const SALES_OPS = new Set(['saveOrder', 'setOrderStatus', 'saveProject', 'saveTask', 'setTaskStatus', 'deleteTask']);
 function salesCheck(s, name, a) {
   if (!SALES_OPS.has(name)) bad('Your role can only work with quotations and projects.');
   if (name === 'saveOrder') { if (a.kind !== 'quote') bad('Your role can only create quotations.'); if (a.id) { const o = s.orders.find(x => x.id === str(a.id, 20)); if (!o || o.kind !== 'quote') bad('Quotation not found.'); } }
@@ -329,7 +352,7 @@ function stateFor(user) {
     accounts: S.accounts.filter(a => a.type === 'revenue'), entries: [], docs: [], moves: [], recons: [], assets: [], accruals: [], recurring: [], budgets: undefined,
     parties: S.parties.filter(p => p.kind !== 'supplier').map(p => ({ id: p.id, name: p.name, tin: p.tin, address: p.address, kind: p.kind, phone: p.phone, email: p.email })),
     items: S.items.map(i => ({ id: i.id, name: i.name, sku: i.sku, unit: i.unit, price: i.price, vat: i.vat, track: i.track, kind: i.kind, account: i.account, active: i.active })),
-    orders: quotes, warehouses: S.warehouses, costCenters: S.costCenters, projects: S.projects, attach: S.attach.filter(x => x.ref === 'order' && qids.has(x.rid)) };
+    orders: quotes, warehouses: S.warehouses, costCenters: S.costCenters, projects: S.projects, tasks: S.tasks, attach: S.attach.filter(x => x.ref === 'order' && qids.has(x.rid)) };
 }
 
 function runOp(user, name, args) {
@@ -366,6 +389,7 @@ function checkPw(pw, stored) {
 }
 const sha = t => crypto.createHash('sha256').update(t).digest('hex');
 const userCount = () => db.prepare('SELECT COUNT(*) c FROM users').get().c;
+const chatRate = new Map();
 const hasAcct = u => u.role === 'admin' || !!u.can_acct;
 const hasHr = u => u.role === 'admin' || !!u.can_hr || (!!u.can_payroll && u.role !== 'sales');
 const pub = u => ({ id: u.id, username: u.username, name: u.name, role: u.role, active: !!u.active, payroll: u.role === 'admin' || (!!u.can_payroll && u.role !== 'sales'), payrollFlag: !!u.can_payroll, acct: hasAcct(u), hr: hasHr(u), acctFlag: !!u.can_acct, hrFlag: !!u.can_hr, empId: u.emp_id || '' });
@@ -403,7 +427,7 @@ const WEAK = new Set(['password', 'password1', 'password12', 'password123', '123
 function strongEnough(pw, username) { const l = pw.toLowerCase(); return !(WEAK.has(l) || /^(.)\1+$/.test(pw) || (username && l.includes(String(username).toLowerCase()) && String(username).length >= 4)); }
 
 /* ---------- HTTP ---------- */
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 function send(res, status, body, headers) {
   const isObj = typeof body === 'object' && !Buffer.isBuffer(body);
   res.writeHead(status, Object.assign({ 'Content-Type': isObj ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, headers || {}));
@@ -421,7 +445,7 @@ function serveStatic(req, res, pathname) {
   const rel = pathname === '/' ? '/index.html' : pathname;
   const file = path.normalize(path.join(PUBLIC, rel));
   if (rel.split('/').some(seg => seg.startsWith('.')) || rel.includes('\0') || !file.startsWith(PUBLIC + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return send(res, 404, 'Not found');
-  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+  res.writeHead(200, Object.assign({ 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' }, rel === '/sw.js' ? { 'Service-Worker-Allowed': '/' } : {}));
   fs.createReadStream(file).pipe(res);
 }
 
@@ -483,6 +507,14 @@ async function api(req, res, pathname, query) {
     const mm = /^data:(image\/[a-z]+);base64,(.*)$/.exec(r.data);
     res.writeHead(200, { 'Content-Type': mm[1], 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" }); return res.end(Buffer.from(mm[2], 'base64'));
   }
+  const efm = /^\/api\/empfile\/(q\d+)$/.exec(pathname);
+  if (efm && method === 'GET') {
+    if (!hasHr(user) || !PAY) return send(res, 404, { error: 'File not found.' });
+    const owner = PAY.employees.find(e => (e.docs || []).some(d => d.id === efm[1])), meta = owner && owner.docs.find(d => d.id === efm[1]);
+    if (!meta || !(canDo(user, 'payroll') || (user.emp_id && owner.id === user.emp_id))) return send(res, 404, { error: 'File not found.' });
+    const r = db.prepare('SELECT data FROM emp_files WHERE id=?').get(efm[1]); if (!r) return send(res, 404, { error: 'File not found.' });
+    res.writeHead(200, { 'Content-Type': meta.type, 'Content-Disposition': 'attachment; filename="' + meta.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '_') + '"', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'private, no-store' }); return res.end(Buffer.from(r.data, 'base64'));
+  }
   const im = /^\/api\/item-image\/([A-Za-z0-9]+)$/.exec(pathname);
   if (im && method === 'GET') {
     const r = db.prepare('SELECT data FROM item_images WHERE id=?').get(im[1]); if (!r) return send(res, 404, { error: 'No picture.' });
@@ -499,7 +531,7 @@ async function api(req, res, pathname, query) {
     const emp = user.emp_id && PAY && PAY.employees.find(e => e.id === user.emp_id);
     if (!emp) return send(res, 200, { linked: false });
     const sh = tk.shiftFor(PAY, emp), now = tk.nowLocal(sh.tz), from = tk.addDay(now.date, -75), me = emp.id;
-    const mini = { settings: { schedule: PAY.settings.schedule, factor: PAY.settings.factor, hoursPerDay: PAY.settings.hoursPerDay, shift: PAY.settings.shift }, employees: [{ id: emp.id, photoV: emp.photoV || 0, name: emp.name, no: emp.no, position: emp.position, status: emp.status, hired: emp.hired, rateType: emp.rateType, monthly: 0, daily: 0, leaveDays: emp.leaveDays, shift: emp.shift }],
+    const mini = { settings: { schedule: PAY.settings.schedule, factor: PAY.settings.factor, hoursPerDay: PAY.settings.hoursPerDay, shift: PAY.settings.shift }, employees: [{ id: emp.id, photoV: emp.photoV || 0, name: emp.name, no: emp.no, position: emp.position, status: emp.status, hired: emp.hired, rateType: emp.rateType, monthly: 0, daily: 0, leaveDays: emp.leaveDays, shift: emp.shift, docs: emp.docs || [], contact: emp.contact || {}, tin: emp.tin || '', sssNo: emp.sssNo || '', phicNo: emp.phicNo || '', hdmfNo: emp.hdmfNo || '' }],
       holidays: PAY.holidays.filter(h => h.date >= from), leaves: PAY.leaves.filter(l => l.emp === me && l.date >= from.slice(0, 4) + '-01-01'), dtr: PAY.dtr.filter(r => r.emp === me && r.date >= from), lreq: PAY.lreq.filter(q => q.emp === me).slice(-30), seq: {} };
     const bal = payroll.leaveBalances({ employees: [emp], leaves: PAY.leaves }, now.date.slice(0, 4))[0];
     const slips = PAY.runs.filter(r => r.status === 'posted' && (r.slips || []).some(x => x.empId === me)).slice(-24).reverse().map(r => ({ id: r.id, type: r.type, label: r.label, from: r.from, to: r.to, payDate: r.payDate, slips: r.slips.filter(x => x.empId === me) }));
@@ -531,6 +563,68 @@ async function api(req, res, pathname, query) {
     logAudit(user, 'password', 'Changed own password');
     return send(res, 200, { ok: true });
   }
+
+
+  /* ---- Messenger: direct messages and group channels between logins ---- */
+  if (pathname.startsWith('/api/chat')) {
+    const me = user.id, active = () => allUsers().filter(u => u.active), nameOf = id => { const r = db.prepare('SELECT name FROM users WHERE id=?').get(id); return r ? r.name : 'Former user'; };
+    const dmId = (a, b) => 'd' + Math.min(a, b) + '-' + Math.max(a, b);
+    const canSee = ch => { if (ch === 'all') return true; const m = /^d(\d+)-(\d+)$/.exec(ch); if (m) return Number(m[1]) === me || Number(m[2]) === me; return !!db.prepare('SELECT 1 FROM chat_members WHERE channel=? AND user_id=?').get(ch, me); };
+    const seenSeq = ch => (db.prepare('SELECT seq FROM chat_reads WHERE user_id=? AND channel=?').get(me, ch) || { seq: 0 }).seq;
+    const lastOf = ch => db.prepare('SELECT seq,user_id,text,at FROM chat_msgs WHERE channel=? ORDER BY seq DESC LIMIT 1').get(ch);
+    const unreadOf = ch => db.prepare('SELECT COUNT(*) n FROM chat_msgs WHERE channel=? AND seq>? AND user_id<>?').get(ch, seenSeq(ch), me).n;
+    if (pathname === '/api/chat' && method === 'GET') {
+      const people = active().map(u => ({ id: u.id, name: u.name, username: u.username }));
+      const channels = [];
+      const add = (id, kind, name, members) => { const l = lastOf(id); channels.push({ id, kind, name, members, unread: unreadOf(id), last: l ? { text: l.text.slice(0, 80), at: l.at, by: l.user_id === me ? 'You' : nameOf(l.user_id).split(' ')[0] } : null }); };
+      add('all', 'all', 'Everyone', people.map(p => p.id));
+      db.prepare("SELECT c.id,c.name,c.created_by FROM chat_channels c JOIN chat_members m ON m.channel=c.id WHERE c.kind='group' AND m.user_id=? ORDER BY c.created_at").all(me).forEach(c => { add(c.id, 'group', c.name, db.prepare('SELECT user_id FROM chat_members WHERE channel=?').all(c.id).map(r => r.user_id)); channels[channels.length - 1].owner = c.created_by === me || user.role === 'admin'; });
+      people.filter(p => p.id !== me).forEach(p => add(dmId(me, p.id), 'dm', p.name, [me, p.id]));
+      return send(res, 200, { me, people, channels, unread: channels.reduce((n, c) => n + c.unread, 0) });
+    }
+    if (pathname === '/api/chat/msgs' && method === 'GET') {
+      const ch = String(query.get('channel') || ''), after = Math.max(0, parseInt(query.get('after'), 10) || 0);
+      if (!canSee(ch)) return send(res, 404, { error: 'Conversation not found.' });
+      const rows = after ? db.prepare('SELECT * FROM chat_msgs WHERE channel=? AND seq>? ORDER BY seq LIMIT 200').all(ch, after) : db.prepare('SELECT * FROM (SELECT * FROM chat_msgs WHERE channel=? ORDER BY seq DESC LIMIT 100) ORDER BY seq').all(ch);
+      return send(res, 200, { msgs: rows.map(r => ({ id: r.seq, user: r.user_id, name: nameOf(r.user_id), text: r.text, task: r.task_id ? { id: r.task_id, title: r.task_title } : null, at: r.at })) });
+    }
+    if (method !== 'GET' && !user.active) return send(res, 403, { error: 'Your login is switched off.' });
+    if (pathname === '/api/chat/send' && method === 'POST') {
+      const b = await readJson(req, 1e5), ch = String(b.channel || ''), text = String(b.text || '').trim().slice(0, 2000);
+      if (!canSee(ch)) return send(res, 404, { error: 'Conversation not found.' }); if (!text) return send(res, 400, { error: 'Type a message first.' });
+      const dm = /^d(\d+)-(\d+)$/.exec(ch); if (dm) { const other = Number(dm[1]) === me ? Number(dm[2]) : Number(dm[1]); const o = db.prepare('SELECT active FROM users WHERE id=?').get(other); if (!o || !o.active) return send(res, 400, { error: 'That person no longer has an active login.' }); }
+      const now = Date.now(); chatRate.set(me, (chatRate.get(me) || []).filter(t => now - t < 60000).concat(now)); if (chatRate.get(me).length > 40) return send(res, 429, { error: 'Slow down a little. Try again in a minute.' });
+      let tid = null, ttl = null; if (b.task && STATE) { const t = (STATE.tasks || []).find(x => x.id === String(b.task)); if (t) { tid = t.id; ttl = t.title.slice(0, 120); } }
+      const r = db.prepare('INSERT INTO chat_msgs(channel,user_id,text,task_id,task_title,at) VALUES(?,?,?,?,?,?)').run(ch, me, text, tid, ttl, now);
+      db.prepare('INSERT INTO chat_reads(user_id,channel,seq) VALUES(?,?,?) ON CONFLICT(user_id,channel) DO UPDATE SET seq=MAX(seq,excluded.seq)').run(me, ch, r.lastInsertRowid);
+      db.prepare('DELETE FROM chat_msgs WHERE channel=? AND seq<=(SELECT seq FROM chat_msgs WHERE channel=? ORDER BY seq DESC LIMIT 1 OFFSET 3000)').run(ch, ch);
+      return send(res, 200, { id: Number(r.lastInsertRowid) });
+    }
+    if (pathname === '/api/chat/read' && method === 'POST') {
+      const b = await readJson(req, 1e4), ch = String(b.channel || ''); if (!canSee(ch)) return send(res, 404, { error: 'Conversation not found.' });
+      db.prepare('INSERT INTO chat_reads(user_id,channel,seq) VALUES(?,?,?) ON CONFLICT(user_id,channel) DO UPDATE SET seq=MAX(seq,excluded.seq)').run(me, ch, Math.max(0, parseInt(b.seq, 10) || 0)); return send(res, 200, { ok: true });
+    }
+    if (pathname === '/api/chat/group' && method === 'POST') {
+      const b = await readJson(req, 1e5), name = String(b.name || '').trim().slice(0, 60); if (!name) return send(res, 400, { error: 'Give the group a name.' });
+      const ids = new Set(active().map(u => u.id)), members = [...new Set((Array.isArray(b.members) ? b.members : []).map(Number).filter(id => ids.has(id)).concat(me))]; if (members.length < 2) return send(res, 400, { error: 'Choose at least one other person.' });
+      if (db.prepare("SELECT COUNT(*) n FROM chat_channels WHERE kind='group'").get().n >= 200) return send(res, 400, { error: 'There are too many groups already.' });
+      const id = 'g' + crypto.randomBytes(5).toString('hex'); db.prepare("INSERT INTO chat_channels(id,name,kind,created_by,created_at) VALUES(?,?,'group',?,?)").run(id, name, me, Date.now()); members.forEach(m => db.prepare('INSERT INTO chat_members(channel,user_id) VALUES(?,?)').run(id, m));
+      return send(res, 200, { id });
+    }
+    const gm = /^\/api\/chat\/group\/(g[0-9a-f]+)$/.exec(pathname);
+    if (gm && method === 'POST') {
+      const g = db.prepare("SELECT * FROM chat_channels WHERE id=? AND kind='group'").get(gm[1]); if (!g || !canSee(g.id)) return send(res, 404, { error: 'Group not found.' });
+      if (g.created_by !== me && user.role !== 'admin') return send(res, 403, { error: 'Only the person who made the group, or an administrator, can change it.' });
+      const b = await readJson(req, 1e5);
+      if (b.delete) { ['chat_msgs', 'chat_members', 'chat_reads'].forEach(t => db.prepare('DELETE FROM ' + t + ' WHERE channel=?').run(g.id)); db.prepare('DELETE FROM chat_channels WHERE id=?').run(g.id); return send(res, 200, { ok: true }); }
+      if (b.name !== undefined) { const nm = String(b.name).trim().slice(0, 60); if (!nm) return send(res, 400, { error: 'Give the group a name.' }); db.prepare('UPDATE chat_channels SET name=? WHERE id=?').run(nm, g.id); }
+      const ids = new Set(active().map(u => u.id)); if (Array.isArray(b.members)) { const want = new Set(b.members.map(Number).filter(id => ids.has(id)).concat(g.created_by ? [g.created_by] : [])); db.prepare('DELETE FROM chat_members WHERE channel=?').run(g.id); want.forEach(m => db.prepare('INSERT INTO chat_members(channel,user_id) VALUES(?,?)').run(g.id, m)); }
+      return send(res, 200, { ok: true });
+    }
+    return send(res, 404, { error: 'Not found.' });
+  }
+  /* Names for the task owner choice: any login with Accounting, no roles or other details. */
+  if (pathname === '/api/people' && method === 'GET') { if (!hasAcct(user) && user.role !== 'admin') return send(res, 403, { error: 'Your login does not include Accounting.' }); return send(res, 200, { people: allUsers().filter(u => u.active && (u.acct || u.role === 'admin')).map(u => ({ username: u.username, name: u.name })) }); }
 
   if (user.role !== 'admin') return send(res, 403, { error: 'Your role does not allow this.' });
 
@@ -573,7 +667,7 @@ async function api(req, res, pathname, query) {
   }
   if (pathname === '/api/backup' && method === 'GET') {
     putMeta.run('last_download', JSON.stringify(new Date().toISOString()));
-    const body = JSON.stringify({ format: 'tcn-accounting-backup', v: 2, books: STATE, payroll: PAY, images: Object.fromEntries(db.prepare('SELECT id,data FROM item_images').all().map(r => [r.id, r.data])), attachments: Object.fromEntries(db.prepare('SELECT id,data FROM attach_data').all().map(r => [r.id, r.data])), pics: Object.fromEntries(db.prepare('SELECT id,data FROM pics').all().map(r => [r.id, r.data])) }, null, 2);
+    const body = JSON.stringify({ format: 'tcn-accounting-backup', v: 2, books: STATE, payroll: PAY, images: Object.fromEntries(db.prepare('SELECT id,data FROM item_images').all().map(r => [r.id, r.data])), attachments: Object.fromEntries(db.prepare('SELECT id,data FROM attach_data').all().map(r => [r.id, r.data])), pics: Object.fromEntries(db.prepare('SELECT id,data FROM pics').all().map(r => [r.id, r.data])), empFiles: Object.fromEntries(db.prepare('SELECT id,data FROM emp_files').all().map(r => [r.id, r.data])) }, null, 2);
     return send(res, 200, body, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="tcn-accounting-backup-' + core.isoDate(new Date()) + '.json"' });
   }
   return send(res, 404, { error: 'Not found.' });

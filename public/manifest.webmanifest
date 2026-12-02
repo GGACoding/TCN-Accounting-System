@@ -1,0 +1,17 @@
+{
+  "name": "TCN Accounting System",
+  "short_name": "TCN Accounting",
+  "description": "Accounting, HR, payroll, teams and messages for TCN Interior Solution, Inc.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f2f1ef",
+  "theme_color": "#b4302b",
+  "lang": "en-PH",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -4,11 +4,11 @@ const srv = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT
 const wait = ms => new Promise(r => setTimeout(r, ms)); const errs = [];
 (async () => { await wait(1500);
   const br = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
-  async function login(u, vp) { const ctx = await br.newContext({ viewport: vp || { width: 1100, height: 850 }, permissions: ['geolocation', 'camera'], geolocation: { latitude: 14.5995, longitude: 120.9842, accuracy: 15 } }); const pg = await ctx.newPage();
+  async function login(u, vp, area) { const ctx = await br.newContext({ viewport: vp || { width: 1100, height: 850 }, permissions: ['geolocation', 'camera'], geolocation: { latitude: 14.5995, longitude: 120.9842, accuracy: 15 } }); const pg = await ctx.newPage();
     pg.on('pageerror', e => errs.push(u + ' pageerror: ' + e.message)); pg.on('console', m => { if (m.type() === 'error' && !/TUNNEL|403/.test(m.text())) errs.push(u + ' console: ' + m.text()); });
-    await pg.goto('http://localhost:' + PORT + '/'); await pg.waitForSelector('[data-act=fillSample]'); await pg.click(`[data-act=fillSample][data-u=${u}]`); await pg.click('[data-form=login] button[type=submit]'); await wait(1500); return pg; }
+    await pg.goto('http://localhost:' + PORT + '/'); await pg.waitForSelector('[data-act=fillSample]'); await pg.click(`[data-act=fillSample][data-u=${u}]`); await pg.click('[data-form=login] button[type=submit]'); await wait(1500); if (area) { const g = await pg.$('[data-act=chooseArea][data-k=' + area + ']'); if (g) { await g.click(); await wait(800); } } return pg; }
   // HR: settings + employee photo
-  let pg = await login('hr');
+  let pg = await login('hr', null, 'hr');
   await pg.click('nav.side a[href="#timeset"]'); await wait(400);
   await pg.selectOption('#ts-loc', 'required'); await pg.selectOption('#ts-ph', 'required'); await pg.click('[data-act=tsHere]'); await wait(800);
   assert(await pg.inputValue('#ts-lat') === '14.5995', 'work site latitude filled from the device'); await pg.click('[data-form=timeset] button[type=submit]'); await wait(800);

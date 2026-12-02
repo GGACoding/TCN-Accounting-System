@@ -94,7 +94,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   assert((await pg.textContent('#view')).includes('Billed 30%'), 'progress bill created');
   await pg.click('nav.side a[href="#reports"]'); await wait(100);
   // payroll: leave, holidays, year-end (HR area)
-  await pg.click('[data-act=switchArea]'); await wait(300);
+  await pg.click('[data-act=switchArea]'); await wait(300); await pg.click('[data-act=chooseArea][data-k=hr]'); await wait(400);
   await pg.click('nav.side a[href="#payroll"]'); await wait(300); await pg.click('[data-act=paySub][data-k=leave]'); await wait(200);
   await pg.click('[data-act=starterHol]'); await wait(400); assert((await pg.textContent('#view')).includes('Christmas Day'), 'holidays loaded');
   await pg.click('[data-act=newLeave]'); await pg.fill('#lf-days', '1'); await pg.click('[data-form=leave] button[type=submit]'); await wait(400); assert((await pg.textContent('#view')).includes('Vacation leave'), 'leave recorded');
@@ -106,12 +106,12 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   const body = await pg.textContent('#view'); console.log('after run err:', await pg.$$eval('.err', e => e.map(x => x.textContent)), (await pg.textContent('#view')).includes('Posted, not yet paid'));
   await pg.click('.doc:has-text("February 2025") [data-act=openRun]'); await wait(200); await pg.click('[data-act=askPayRun]'); await wait(100); await pg.click('[data-form=payrun] button[type=submit]'); await wait(500);
   assert((await pg.textContent('#view')).includes('Paid'), 'run paid');
-  await pg.click('[data-act=switchArea]'); await wait(300);
+  await pg.click('[data-act=switchArea]'); await wait(300); await pg.click('[data-act=chooseArea][data-k=acct]'); await wait(400);
   // team: add a user without payroll access
   await pg.click('nav.side a[href="#team"]'); await wait(400); await pg.fill('#nu-name', 'Bob Staff'); await pg.fill('#nu-user', 'bob'); await pg.fill('#nu-pw', 'bob-pass-123'); await pg.click('[data-form=newuser] button[type=submit]'); await wait(500);
   assert((await pg.textContent('#view')).includes('Bob Staff'), 'user added');
   await pg.click('[data-act=logout]'); await pg.waitForSelector('[data-form=login]');
-  await pg.fill('#au-user', 'bob'); await pg.fill('#au-pw', 'bob-pass-123'); await pg.click('[data-form=login] button[type=submit]'); await pg.waitForSelector('nav.side a');
+  await pg.fill('#au-user', 'bob'); await pg.fill('#au-pw', 'bob-pass-123'); await pg.click('[data-form=login] button[type=submit]'); await pg.waitForSelector('nav.side a, [data-act=chooseArea]'); { const g = await pg.$('[data-act=chooseArea][data-k=acct]'); if (g) { await g.click(); await pg.waitForSelector('nav.side a'); } }
   const t2 = await pg.$$eval('nav.side a', a => a.map(x => x.getAttribute('href').slice(1))); console.log('bob tabs', t2.join(','));
   assert(!t2.includes('payroll') && !t2.includes('team'), 'bob must not see payroll/team');
   const r = await pg.evaluate(() => fetch('/api/payroll').then(x => x.status)); assert.strictEqual(r, 403);

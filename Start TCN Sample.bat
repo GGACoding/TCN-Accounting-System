@@ -15,10 +15,20 @@ set HOST=127.0.0.1
 set PORT=3000
 set SAMPLE_MODE=1
 set DATA_DIR=%~dp0sample-data
+for /f %%v in ('node -p "require('./package.json').version"') do set APPVER=%%v
+set OLDVER=
+if exist "%DATA_DIR%\sample.ver" set /p OLDVER=<"%DATA_DIR%\sample.ver"
+if exist "%DATA_DIR%" if not "%OLDVER%"=="%APPVER%" (
+  echo This is a newer version, so the old sample data is being refreshed with the new sample.
+  rd /s /q "%DATA_DIR%"
+)
+if not exist "%DATA_DIR%" mkdir "%DATA_DIR%"
+>"%DATA_DIR%\sample.ver" echo %APPVER%
 echo.
 echo Starting the sample. Your browser will open in a moment.
 echo Sign in with one of the sample accounts shown on the login screen.
-echo Sample data is kept in the sample-data folder. Delete that folder to start fresh.
+echo Sample data is kept in the sample-data folder and is refreshed automatically when you get a newer version.
+echo Delete that folder any time to start fresh.
 echo Close this window to stop the sample.
 echo.
 start "" /min cmd /c "timeout /t 3 >nul & start http://localhost:%PORT%"

@@ -24,12 +24,15 @@ function viewAuth() {
 }
 
 const VIEWS = {
-  bank: viewBank, projects: viewProjects, find: viewFind, recurring: viewRecurring, assets: viewAssets, import: viewImport, accruals: viewAccruals, overview: viewOverview, sales: () => viewDocs('invoice'), purchases: () => viewDocs('bill'), inventory: viewInventory, payroll: viewPayroll,
-  mytime: viewMyTime, timerec: viewTimeRec, approvals: viewApprovals, timeset: viewTimeSet, journal: viewJournal, ledger: viewLedger, accounts: viewAccounts, contacts: viewContacts, reports: viewReports, team: viewTeam, setup: viewSetup,
+  bank: viewBank, projects: viewProjects, tracker: viewTracker, find: viewFind, recurring: viewRecurring, assets: viewAssets, import: viewImport, accruals: viewAccruals, overview: viewOverview, sales: () => viewDocs('invoice'), purchases: () => viewDocs('bill'), inventory: viewInventory, payroll: viewPayroll,
+  chat: viewChat, mytime: viewMyTime, myslips: viewMySlips, myleave: viewMyLeave, myinfo: viewMyInfo, timerec: viewTimeRec, approvals: viewApprovals, timeset: viewTimeSet, journal: viewJournal, ledger: viewLedger, accounts: viewAccounts, contacts: viewContacts, reports: viewReports, team: viewTeam, setup: viewSetup,
 };
 
 function computeTabs() {
-  if (ui.area === 'hr') { const mgr = canPayroll(); TABS = NAV_HR.flatMap(g => g[1]).filter(([k]) => k === 'mytime' ? true : mgr); return; }
+  if (ui.area === 'hr') { TABS = canPayroll() ? NAV_HR.flatMap(g => g[1]) : []; return; }
+  if (ui.area === 'emp') { TABS = NAV_EMP.flatMap(g => g[1]); return; }
+  if (ui.area === 'teams') { TABS = NAV_TEAMS.flatMap(g => g[1]); return; }
+  if (ui.area === 'chat') { TABS = NAV_CHAT.flatMap(g => g[1]); return; }
   TABS = isSales() ? TABS_ALL.filter(([k]) => k === 'sales' || k === 'projects') : TABS_ALL.filter(([k]) => ((k !== 'team' && k !== 'import') || can('admin')) && (k !== 'payroll' || canPayroll())); }
 
 function render() {
@@ -40,16 +43,16 @@ function render() {
     tabs.innerHTML = ''; tabs.classList.remove('open'); health.innerHTML = themeBtn(); biz.textContent = '';
     view.innerHTML = viewAuth();
   } else {
-    if (ui.area === null) { tabs.innerHTML = ''; tabs.classList.remove('open'); health.innerHTML = themeBtn() + `<span class="muted small hide-s">${esc(ME.name)}</span><button class="btn ghost sm" data-act="logout">Sign out</button>`; biz.textContent = S ? S.settings.name : ''; view.innerHTML = viewGateway(); window.scrollTo(0, 0); return; }
+    if (ui.area === null) { tabs.innerHTML = ''; tabs.classList.remove('open'); health.innerHTML = themeBtn() + chatChip() + `<span class="muted small hide-s">${esc(ME.name)}</span><button class="btn ghost sm" data-act="logout">Sign out</button>`; biz.textContent = S ? S.settings.name : ''; view.innerHTML = viewGateway(); window.scrollTo(0, 0); return; }
     computeTabs();
-    if (!TABS.some(t => t[0] === ui.tab)) ui.tab = ui.area === 'hr' ? (ME.empId || !canPayroll() ? 'mytime' : 'timerec') : isSales() ? 'sales' : 'overview';
+    if (!TABS.some(t => t[0] === ui.tab)) ui.tab = ui.area === 'hr' ? 'timerec' : ui.area === 'emp' ? 'mytime' : ui.area === 'teams' ? 'tracker' : ui.area === 'chat' ? 'chat' : isSales() ? 'sales' : 'overview';
     if (isSales() && ui.area === 'acct') ui.sub.sales = 'orders';
     biz.textContent = S ? S.settings.name : '';
     const ok = new Set(TABS.map(t => t[0]));
     tabs.classList.toggle('open', ui.menu);
-    tabs.innerHTML = (ui.area === 'hr' ? NAV_HR : NAV).map(([g, items]) => { const v = items.filter(i => ok.has(i[0])); return v.length ? `<div class="grp">${g ? `<div class="gl">${g}</div>` : ''}${v.map(([k, l, ic]) => `<a href="#${k}" ${k === ui.tab ? 'aria-current="page"' : ''}>${icon(ic)}${l}</a>`).join('')}</div>` : ''; }).join('');
+    tabs.innerHTML = NAV_BY_AREA[ui.area]().map(([g, items]) => { const v = items.filter(i => ok.has(i[0])); return v.length ? `<div class="grp">${g ? `<div class="gl">${g}</div>` : ''}${v.map(([k, l, ic]) => `<a href="#${k}" ${k === ui.tab ? 'aria-current="page"' : ''}>${icon(ic)}${l}</a>`).join('')}</div>` : ''; }).join('');
     document.querySelector('.menubtn').setAttribute('aria-expanded', String(ui.menu));
-    health.innerHTML = themeBtn() + `<span class="muted small hide-s">${esc(ME.name)} · ${ROLE_LABEL[ME.role]}${ME.payroll && ME.role !== 'admin' ? ' · payroll' : ''}</span>${ME.acct && ME.hr ? `<button class="btn ghost sm" data-act="switchArea">Switch to ${ui.area === 'hr' ? 'Accounting' : 'HR'}</button>` : ''}<button class="btn ghost sm" data-act="logout">Sign out</button>`;
+    health.innerHTML = themeBtn() + chatChip() + `<span class="muted small hide-s">${esc(ME.name)} · ${ROLE_LABEL[ME.role]}${ME.payroll && ME.role !== 'admin' ? ' · payroll' : ''}</span>${areasOf().length > 1 ? '<button class="btn ghost sm" data-act="switchArea">Switch area</button>' : ''}<button class="btn ghost sm" data-act="logout">Sign out</button>`;
     if (ui.tab === 'payroll' && ui.pay.set === null && PAYR) ui.pay.set = Object.assign({}, PAYR.settings);
     view.innerHTML = S ? VIEWS[ui.tab]() : '<div class="empty">Loading…</div>';
     const run = ui.pay.runForm; if (run && ui.tab === 'payroll') updateRunPreview();
@@ -72,14 +75,15 @@ function resetUi() {
   ui.conv = null; ui.cf = null; ui.drf = null; ui.lcf = null; ui.rcv = null; ui.bf = null; ui.whf = null; ui.trf = null; ui.pbf = null; ui.trk = null; ui.prf = null; ui.pbd = null; ui.ccf = null; ui.rp = null; ui.rc = null; ui.af = null; ui.afd = null;
 }
 function go(tab) {
-  if (!VIEWS[tab]) tab = ui.area === 'hr' ? 'mytime' : 'overview';
+  if (!VIEWS[tab]) tab = ui.area === 'hr' ? 'timerec' : ui.area === 'emp' ? 'mytime' : ui.area === 'teams' ? 'tracker' : ui.area === 'chat' ? 'chat' : 'overview';
   if (ui.area === null) return;
-  if (areaOf(tab) !== ui.area && ((areaOf(tab) === 'hr' && ME.hr) || (areaOf(tab) === 'acct' && ME.acct))) { ui.area = areaOf(tab); try { sessionStorage.setItem('tcn_area', ui.area); } catch (e) { /* ignore */ } }
+  if (areaOf(tab) !== ui.area && areasOf().includes(areaOf(tab))) { ui.area = areaOf(tab); try { sessionStorage.setItem('tcn_area', ui.area); } catch (e) { /* ignore */ } }
   if (tab === ui.tab) return;
   ui.tab = tab; ui.menu = false; resetUi(); ui.sf = null;
   if (tab === 'team') loadTeam();
+  if (tab === 'tracker') loadPeople();
   if (tab === 'setup' && can('admin')) { ui.gl = null; loadGolive(); }
-  if (tab === 'mytime') loadHrMe().then(render);
+  if (AREA_TABS.emp.includes(tab)) loadHrMe().then(render);
   if (tab === 'payroll' || tab === 'timerec' || tab === 'approvals' || tab === 'timeset') refreshPayroll().then(() => { ui.pay.set = PAYR ? Object.assign({}, PAYR.settings) : null; render(); }).catch(fail);
   render(); window.scrollTo(0, 0);
 }
@@ -92,8 +96,8 @@ async function enter(user, fresh) {
   await refreshState(); await refreshPayroll();
   const h = location.hash.slice(1); ui.tab = ''; resetUi(); ui.sf = null; ui.pay.set = PAYR ? Object.assign({}, PAYR.settings) : null;
   let saved = ''; try { saved = fresh ? '' : sessionStorage.getItem('tcn_area') || ''; if (fresh) sessionStorage.removeItem('tcn_area'); } catch (e) { /* ignore */ }
-  ui.area = ME.acct && ME.hr ? (saved === 'acct' || saved === 'hr' ? saved : null) : ME.hr ? 'hr' : 'acct';
-  if (ui.area === 'hr' && ME.hr) await loadHrMe(); else HRME = null;
+  const areas = areasOf(); ui.area = areas.length > 1 ? (areas.includes(saved) ? saved : null) : areas[0] || 'acct';
+  if (ui.area === 'emp' && ME.hr) await loadHrMe(); else HRME = null;
   render(); if (ui.area) go(h);
 }
 
@@ -273,7 +277,7 @@ const FORMS = {
   reset: async () => { if (ui.reset) userUpdate(ui.reset.id, { password: ui.reset.password }, 'Password reset'); },
   employee: async () => {
     const f = ui.pay.empForm, c = toCents;
-    if (await op('payroll.saveEmployee', { id: f.id, name: f.name, no: f.no, position: f.position, rateType: f.rateType, monthly: f.rateType === 'monthly' ? c(f.monthly) : 0, daily: f.rateType === 'daily' ? c(f.daily) : 0, allowance: c(f.allowance), deminimis: c(f.deminimis), tin: f.tin, sssNo: f.sssNo, phicNo: f.phicNo, hdmfNo: f.hdmfNo, hired: f.hired, shift: { start: (f.shStart || '').trim(), end: (f.shEnd || '').trim(), restDays: f.shRest }, leaveDays: f.leaveDays, sss: f.sss, phic: f.phic, hdmf: f.hdmf, mwe: f.mwe, status: f.status, photo: f.photo }, 'Employee saved')) { ui.pay.empForm = null; render(); }
+    if (await op('payroll.saveEmployee', { contact: f.contact, id: f.id, name: f.name, no: f.no, position: f.position, rateType: f.rateType, monthly: f.rateType === 'monthly' ? c(f.monthly) : 0, daily: f.rateType === 'daily' ? c(f.daily) : 0, allowance: c(f.allowance), deminimis: c(f.deminimis), tin: f.tin, sssNo: f.sssNo, phicNo: f.phicNo, hdmfNo: f.hdmfNo, hired: f.hired, shift: { start: (f.shStart || '').trim(), end: (f.shEnd || '').trim(), restDays: f.shRest }, leaveDays: f.leaveDays, sss: f.sss, phic: f.phic, hdmf: f.hdmf, mwe: f.mwe, status: f.status, photo: f.photo }, 'Employee saved')) { ui.pay.empForm = null; render(); }
   },
   run: async () => {
     const f = ui.pay.runForm, p = runPeriod(f);
@@ -284,7 +288,7 @@ const FORMS = {
 };
 
 ACTIONS.fillSample = b => { const u = (ui.auth.sample || []).find(x => x.username === b.dataset.u); if (u) { ui.au.username = u.username; ui.au.password = u.password; ui.err = ''; render(); } };
-Object.assign(ACTIONS, HR_ACTIONS, ORD_ACTIONS, REP2_ACTIONS, STOCK_ACTIONS, PAY2_ACTIONS, DASH_ACTIONS, GL_ACTIONS, PROJ_ACTIONS, MORE_ACTIONS, ASSET_ACTIONS, IMP_ACTIONS, HIST_ACTIONS, ACR_ACTIONS); Object.assign(CHANGES, ASSET_CHANGES, IMP_CHANGES, ACR_CHANGES); Object.assign(FORMS, HR_FORMS, REP2_FORMS, STOCK_FORMS, PAY2_FORMS, PROJ_FORMS, MORE_FORMS, ASSET_FORMS, ACR_FORMS); Object.assign(CHANGES, STOCK_CHANGES); Object.assign(CHANGES, ORD_CHANGES); Object.assign(FORMS, ORD_FORMS);
+Object.assign(ACTIONS, HR_ACTIONS, ORD_ACTIONS, REP2_ACTIONS, STOCK_ACTIONS, PAY2_ACTIONS, DASH_ACTIONS, GL_ACTIONS, PROJ_ACTIONS, MORE_ACTIONS, ASSET_ACTIONS, IMP_ACTIONS, HIST_ACTIONS, ACR_ACTIONS, TK_ACTIONS, CHAT_ACTIONS); Object.assign(FORMS, CHAT_FORMS); Object.assign(CHANGES, TK_CHANGES, ASSET_CHANGES, IMP_CHANGES, ACR_CHANGES); Object.assign(FORMS, HR_FORMS, REP2_FORMS, STOCK_FORMS, PAY2_FORMS, PROJ_FORMS, TK_FORMS, MORE_FORMS, ASSET_FORMS, ACR_FORMS); Object.assign(CHANGES, STOCK_CHANGES); Object.assign(CHANGES, ORD_CHANGES); Object.assign(FORMS, ORD_FORMS);
 
 /* ---- Listeners ---- */
 const RERENDER_ON_INPUT = new Set(['dsearch', 'isearch', 'csearch', 'jsearch']);
@@ -312,6 +316,8 @@ document.addEventListener('change', e => {
   if (el.id === 'bk-file') { importStatement(el); return; }
   if (el.id === 'imp-file') { importFile(el); return; }
   if (el.id === 'hr-file') { hrImportFile(el); return; }
+  if (el.id === 'mf-file') { uploadMyFile(el); return; }
+  if (el.id === 'mi-photo') { const file = el.files && el.files[0]; if (file) resizeImage(file, 320).then(u => { ui.hr.mi.photo = u; ui.err = ''; render(); }).catch(x => { ui.err = x.message; render(); }); return; }
   if (el.id === 'em-photo') { const file = el.files && el.files[0]; if (file) resizeImage(file, 320).then(u => { ui.pay.empForm.photo = u; ui.err = ''; render(); }).catch(x => { ui.err = x.message; render(); }); return; }
   if (el.dataset.attfile) { uploadAttachment(el); return; }
   if (el.id === 'it-file') { const file = el.files && el.files[0]; if (file) resizeImage(file, 640).then(u => { ui.itemForm.newImage = u; ui.err = ''; render(); }).catch(x => { ui.err = x.message; render(); }); el.value = ''; return; }
@@ -346,13 +352,13 @@ function readBackup(el) {
 
 /* ---- Keep several people's screens fresh: poll for changes while nobody is typing in a form ---- */
 function editing() { const a = document.activeElement; return a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id && document.getElementById('view').contains(a); }
-function formOpen() { return !!(ui.hr.edit || ui.hr.lf || ui.hr.imp || ui.af || ui.afd || ui.rp || ui.rc || ui.bf || ui.prf || ui.pbd || ui.whf || ui.trf || ui.pbf || ui.conv || ui.cf || ui.drf || ui.lcf || ui.rcv || ui.jOpen || ui.dOpen || ui.pf || ui.dep || ui.itemForm || ui.adjForm || ui.partyForm || ui.aOpen || ui.pay.runForm || ui.pay.empForm || ui.pay.payForm || ui.pending || ui.reset); }
+function formOpen() { return !!(ui.hr.edit || ui.hr.lf || ui.hr.imp || ui.af || ui.afd || ui.rp || ui.rc || ui.bf || ui.prf || ui.pbd || ui.whf || ui.trf || ui.pbf || ui.conv || ui.cf || ui.drf || ui.lcf || ui.rcv || ui.jOpen || ui.dOpen || ui.pf || ui.dep || ui.itemForm || ui.adjForm || ui.partyForm || ui.aOpen || ui.pay.runForm || ui.pay.empForm || ui.pay.payForm || ui.pending || ui.reset || ui.chat.ng); }
 async function poll() {
   if (!ME || document.hidden || editing() || formOpen()) return;
   try {
     const j = await api('GET', '/api/state?rev=' + REV);
     if (!j.unchanged) { S = j.state; REV = j.rev; if (canPayroll()) { const p = await api('GET', '/api/payroll'); PAYR = p.payroll; PTOK = p.tok || ''; } render(); }
-    else if (ui.area === 'hr') { if (canPayroll()) { const p = await api('GET', '/api/payroll?rev=' + encodeURIComponent(PTOK)); if (!p.unchanged) { PAYR = p.payroll; PTOK = p.tok || ''; render(); } } if (ui.tab === 'mytime' && ME.empId) { await loadHrMe(); render(); } }
+    else if (ui.area === 'hr' || ui.area === 'emp') { if (ui.area === 'hr' && canPayroll()) { const p = await api('GET', '/api/payroll?rev=' + encodeURIComponent(PTOK)); if (!p.unchanged) { PAYR = p.payroll; PTOK = p.tok || ''; render(); } } if (AREA_TABS.emp.includes(ui.tab) && ME.empId) { await loadHrMe(); render(); } }
   } catch (e) { if (e.status === 401) fail(e); }
 }
 setInterval(poll, 15000);

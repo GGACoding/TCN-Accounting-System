@@ -164,4 +164,13 @@ assert.throws(() => PR.saveSettings(P2, { factor: 100, schedule: 'semi', govTimi
   const e = PR.importEmployees(P, [['Name', 'Rate', 'Hire date'], ['Bad', 'abc', ''], ['', '5', ''], ['X', '5', '13/45/2026']]); eq(e.errors.length, 3, 'three bad rows reported'); eq(e.added, 0, 'bad rows add nothing');
   let thrown = false; try { PR.importEmployees(P, [['Name'], ['a']]); } catch (x) { thrown = /Rate/.test(x.message); } ok(thrown, 'missing column refused');
 }
+{ const P2 = PR.newPayroll(), e = PR.saveEmployee(P2, { name: 'Contact Test', rateType: 'monthly', monthly: 2000000 });
+  ok(!e.contact, 'a new employee has no contact details until they are saved');
+  PR.saveMyInfo(P2, e.id, { mobile: ' 0917 1 ', email: 'a@b.ph', birthdate: '1995-05-05', address: 'x', emName: 'Mom' });
+  eq(e.contact.mobile, '0917 1', 'contact is trimmed'); eq(e.contact.emName, 'Mom', 'emergency contact saved');
+  PR.saveEmployee(P2, { id: e.id, name: 'Contact Test', rateType: 'monthly', monthly: 2100000 }); eq(e.contact.mobile, '0917 1', 'HR editing pay does not wipe the contact details');
+  assert.throws(() => PR.saveMyInfo(P2, e.id, { email: 'nope' }), /valid email/); n++;
+  assert.throws(() => PR.saveMyInfo(P2, e.id, { birthdate: '2999-01-01' }), /future/); n++;
+  assert.throws(() => PR.saveMyInfo(P2, e.id, { birthdate: '1999-02-30' }), /valid birth date/); n++;
+  assert.throws(() => PR.saveMyInfo(P2, 'zz', {}), /not found/); n++; }
 console.log('payroll: all', n, 'checks passed');

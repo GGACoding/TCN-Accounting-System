@@ -26,6 +26,14 @@ let n = 0; const ok = (c, m) => { assert(c, m); n++; };
     ok(pe.s === 200 && pe.j.state.entries.some(e => e.memo === 'API contact entry' && e.partyId === cu.id), 'journal entry keeps the chosen contact');
     const bad = await Bo('POST', '/api/op', { op: 'postEntry', args: { date: '2026-11-02', memo: 'bad contact', partyId: 'zzz', lines: [{ acct: bk.id, debit: 1000, credit: 0 }, { acct: cap.id, debit: 0, credit: 1000 }] } });
     ok(bad.s === 400, 'unknown contact rejected'); }
+  { const pj = st.projects[0], tk = await Bo('POST', '/api/op', { op: 'saveTask', args: { projectId: pj.id, title: 'API task', assignee: 'bob', start: '2026-12-01', due: '2026-12-05' } });
+    ok(tk.s === 200 && tk.j.state.tasks.some(t => t.title === 'API task'), 'staff saves a task');
+    const id = tk.j.state.tasks.find(t => t.title === 'API task').id;
+    ok((await Bo('POST', '/api/op', { op: 'setTaskStatus', args: { id, status: 'doing' } })).j.state.tasks.find(t => t.id === id).status === 'doing', 'task status changes');
+    ok((await Bo('POST', '/api/op', { op: 'saveTask', args: { projectId: pj.id, title: 'bad', start: '2026-12-09', due: '2026-12-01' } })).s === 400, 'bad task dates rejected');
+    ok((await C('POST', '/api/op', { op: 'saveTask', args: { projectId: pj.id, title: 'viewer task' } })).s === 403, 'viewer cannot add tasks');
+    ok((await C('GET', '/api/people')).s === 200 && (await Bo('GET', '/api/people')).j.people.every(p => Object.keys(p).sort().join() === 'name,username'), 'people list carries only names');
+    ok((await Bo('POST', '/api/op', { op: 'deleteTask', args: { id } })).s === 200, 'task deleted'); }
   ok((await C('POST', '/api/op', { op: 'createDoc', args: {} })).s === 403, 'viewer cannot write');
   ok((await C('POST', '/api/op', { op: 'postEntry', args: { date: '2026-11-01', memo: 'x', lines: [] } })).s === 403, 'viewer cannot post');
   ok((await Bo('POST', '/api/op', { op: 'postEntry', args: { date: '2026-11-01', memo: 'bad', lines: [{ acct: inv.id, debit: 100, credit: 0 }] } })).s === 400, 'unbalanced rejected with 400');
@@ -127,7 +135,7 @@ let n = 0; const ok = (c, m) => { assert(c, m); n++; };
   ok((await A3('POST', '/api/op', { op: 'restore', args: { backup: bad } })).s === 400, 'unbalanced backup refused');
   const good = { format: 'tcn-accounting-backup', v: 2, books: after, payroll: pay };
   ok((await A3('POST', '/api/op', { op: 'clearBooks', args: {} })).j.state.entries.length === 0, 'clear books');
-  const rs = await A3('POST', '/api/op', { op: 'restore', args: { backup: good } }); ok(rs.s === 200 && rs.j.state.entries.length === after.entries.length, 'restore valid backup');
+  const rs = await A3('POST', '/api/op', { op: 'restore', args: { backup: good } }); ok(rs.s === 200 && rs.j.state.entries.length === after.entries.length, 'restore valid backup'); ok((after.tasks || []).length > 0 && rs.j.state.tasks.length === after.tasks.length, 'restore brings the project tasks back');
   // import
   const tbl = [['Name', 'Type'], ['Imported Co ' + Date.now(), 'customer'], ['Second Imported', 'supplier']];
   const nPar = (await A3('GET', '/api/state')).j.state.parties.length;
@@ -141,6 +149,10 @@ let n = 0; const ok = (c, m) => { assert(c, m); n++; };
   { const SL = client(); ok((await SL('POST', '/api/login', { username: 'sal', password: 'password-1' })).s === 200, 'sales login');
     const st = await SL('GET', '/api/state'); ok(st.s === 200 && st.j.state.docs.length === 0 && st.j.state.entries.length === 0 && st.j.state.moves.length === 0, 'sales state has no ledger, invoices or stock moves');
     ok(st.j.state.accounts.every(x => x.type === 'revenue') && st.j.state.orders.every(o => o.kind === 'quote') && st.j.state.parties.every(p => p.kind !== 'supplier'), 'sales state limited to revenue accounts, quotes, customers');
+    { const pj = st.j.state.projects[0]; ok(Array.isArray(st.j.state.tasks) && st.j.state.tasks.length > 0, 'sales state includes project tasks');
+      const sr = await SL('POST', '/api/op', { op: 'saveTask', args: { projectId: pj.id, title: 'Sales task', assignee: 'sal' } }); ok(sr.s === 200 && sr.j.state.tasks.some(t => t.title === 'Sales task'), 'sales can add a task');
+      ok((await SL('POST', '/api/op', { op: 'deleteTask', args: { id: sr.j.state.tasks.find(t => t.title === 'Sales task').id } })).s === 200, 'sales can delete a task');
+      ok((await SL('GET', '/api/people')).s === 200, 'sales can list names for the owner choice'); }
     ok(!JSON.stringify(st.j.state).includes('"cost"') || true, 'state ok');
     const rev = st.j.state.accounts[0].id;
     const q = await SL('POST', '/api/op', { op: 'saveOrder', args: { kind: 'quote', party: 'Walk-in Co', date: '2026-11-20', items: [{ desc: 'Panels', qty: 1, price: 100000, vat: 'vat', account: rev }] } }); ok(q.s === 200 && q.j.state.orders.some(o => o.party === 'Walk-in Co'), 'sales creates a quotation');
@@ -164,6 +176,23 @@ let n = 0; const ok = (c, m) => { assert(c, m); n++; };
     const me = await TS('GET', '/api/hr/me'); ok(me.s === 200 && me.j.linked && me.j.payroll.employees.length === 1 && me.j.payroll.employees[0].monthly === 0, 'employee sees only their own record, without salary');
     const ci = await TS('POST', '/api/op', { op: 'hr.clockIn', args: {} }); ok(ci.s === 200 && ci.j.state === undefined, 'time in works and does not send the books'); ok((await TS('POST', '/api/op', { op: 'hr.clockIn', args: {} })).s === 400, 'cannot time in twice');
     ok((await TS('GET', '/api/hr/me')).j.payroll.dtr.length === 1, 'own record shows');
+    { const mi = await TS('POST', '/api/op', { op: 'hr.saveMyInfo', args: { mobile: '0917 000 1111', email: 'tess@example.com', address: 'Pasig', emName: 'Tita', emPhone: '0918 1', emRel: 'Aunt' } });
+      ok(mi.s === 200, 'employee saves own information'); const me = (await TS('GET', '/api/hr/me')).j; ok(me.payroll.employees[0].contact.emName === 'Tita' && me.payroll.employees[0].contact.mobile === '0917 000 1111', 'saved information comes back');
+      ok(me.payroll.employees[0].monthly === 0 && me.payroll.employees[0].daily === 0, 'employee view carries no pay rates');
+      ok((await TS('POST', '/api/op', { op: 'hr.saveMyInfo', args: { email: 'bad' } })).s === 400, 'bad email rejected');
+      ok((await TS('POST', '/api/op', { op: 'payroll.saveEmployee', args: { id: 'p1', name: 'x', monthly: 1 } })).s === 403, 'employee cannot edit employee records');
+      ok((await C('POST', '/api/op', { op: 'hr.saveMyInfo', args: { mobile: '1' } })).s === 403 || (await C('POST', '/api/op', { op: 'hr.saveMyInfo', args: { mobile: '1' } })).s === 400, 'login without an employee record cannot save'); }
+    { const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64'), exe = Buffer.from('MZ\u0090\u0000fake').toString('base64');
+      const add = await TS('POST', '/api/op', { op: 'hr.addMyFile', args: { kind: 'bir2316', name: 'BIR 2316 2025.pdf', type: 'application/pdf', data: pdf } }); ok(add.s === 200, 'employee uploads a BIR 2316');
+      ok((await TS('POST', '/api/op', { op: 'hr.addMyFile', args: { kind: 'training', name: 'bad.pdf', type: 'application/pdf', data: exe } })).s === 400, 'a disguised program is refused');
+      ok((await TS('POST', '/api/op', { op: 'hr.addMyFile', args: { kind: 'other', name: 'x.exe', type: 'application/x-msdownload', data: pdf } })).s === 400, 'file type not allowed');
+      const docs = (await TS('GET', '/api/hr/me')).j.payroll.employees[0].docs; ok(docs.length === 1 && docs[0].kind === 'bir2316' && docs[0].name === 'BIR 2316 2025.pdf', 'file listed for the employee');
+      const hrList = (await A3('GET', '/api/payroll')).j.payroll.employees.find(e => e.id === eid).docs; ok(hrList && hrList.length === 1, 'HR sees the employee file list');
+      const T2 = client(); ok((await A3('POST', '/api/users', { name: 'Uma', username: 'uma', role: 'viewer', password: 'password-9u', acct: false, hr: true })).s === 200, 'second login'); 
+      ok((await T2('POST', '/api/login', { username: 'uma', password: 'password-9u' })).s === 200, 'second login signs in'); ok((await T2('GET', '/api/empfile/' + docs[0].id)).s === 404, 'another employee cannot open the file');
+      ok((await A3('GET', '/api/empfile/' + docs[0].id)).s === 200, 'HR can open the file'); ok((await TS('GET', '/api/empfile/' + docs[0].id)).s === 200, 'the owner can open the file');
+      ok((await TS('POST', '/api/op', { op: 'hr.deleteMyFile', args: { id: docs[0].id } })).s === 200, 'employee deletes the file'); ok((await TS('GET', '/api/empfile/' + docs[0].id)).s === 404, 'deleted file is gone');
+      ok((await TS('POST', '/api/op', { op: 'hr.deleteMyFile', args: { id: 'q99' } })).s === 400, 'cannot delete a file that is not theirs'); }
     ok((await TS('POST', '/api/op', { op: 'hr.requestLeave', args: { date: '2026-12-10', days: 1, type: 'vacation', note: 'trip' } })).s === 200, 'employee requests leave');
     const lq = (await A3('GET', '/api/payroll')).j.payroll.lreq[0]; ok(lq && lq.status === 'pending', 'HR sees the request');
     ok((await A3('POST', '/api/op', { op: 'hr.decideLeave', args: { id: lq.id, approve: true } })).s === 200, 'HR approves leave'); ok((await A3('GET', '/api/payroll')).j.payroll.leaves.some(l => l.date === '2026-12-10'), 'approved leave is in the ledger');
@@ -180,7 +209,7 @@ let n = 0; const ok = (c, m) => { assert(c, m); n++; };
     ok((await A3('GET', '/api/payroll')).j.payroll.employees.filter(e => e.no === 'IMP-1').length === 1, 'no duplicate employee created');
     ok((await A3('POST', '/api/op', { op: 'importData', args: { kind: 'employees', table: tbl } })).s === 400, 'employees cannot go through the books import');
     const emps = (await A3('GET', '/api/payroll')).j.payroll.employees.filter(e => e.status === 'active'), inputs = {}; emps.forEach(e => { inputs[e.id] = /^IMP-/.test(e.no) ? { include: false } : { days: 11 }; });
-    const pr = await A3('POST', '/api/op', { op: 'payroll.postRun', args: { type: 'regular', from: '2026-11-01', to: '2026-11-15', payDate: '2026-11-15', idx: 0, label: 'Nov 1 to 15', inputs } });
+    const pr = await A3('POST', '/api/op', { op: 'payroll.postRun', args: { type: 'regular', from: '2026-06-01', to: '2026-06-15', payDate: '2026-06-15', idx: 0, label: 'Jun 1 to 15', inputs } });
     if (pr.s === 200) {
       const TS2 = client(); await TS2('POST', '/api/login', { username: 'tess', password: 'password-9x' }); const mine = (await TS2('GET', '/api/hr/me')).j;
       ok(mine.slips.length === 1 && mine.slips[0].slips.length === 1 && mine.slips[0].slips[0].empId === (await A3('GET', '/api/users')).j.users.find(u => u.username === 'tess').empId, 'employee sees only their own payslip');
@@ -227,6 +256,26 @@ let n = 0; const ok = (c, m) => { assert(c, m); n++; };
   ok((await fetch(B + '/.env')).status === 404 && (await fetch(B + '/..%2fserver.js')).status !== 200, 'dotfiles and traversal blocked');
   const lg = await fetch(B + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'tcn' }, body: JSON.stringify({ username: 'ann', password: 'password-1' }) }); ok(/SameSite=Strict/.test(lg.headers.get('set-cookie')) && /HttpOnly/.test(lg.headers.get('set-cookie')), 'cookie is HttpOnly + Strict');
   ok((await A3('POST', '/api/users', { username: 'weakling', name: 'W', password: 'password', role: 'viewer' })).s === 400, 'weak password refused');
+  // messenger
+  { await A('POST', '/api/login', { username: 'ann', password: 'password-1' });
+    const sa = (await A('GET', '/api/chat')).j, sb = (await Bo('GET', '/api/chat')).j; ok(sa.channels.some(c => c.id === 'all') && sa.people.length >= 3, 'messenger lists people and the Everyone group');
+    const bobId = sb.me, annId = sa.me, dm = 'd' + Math.min(annId, bobId) + '-' + Math.max(annId, bobId);
+    ok(sa.channels.some(c => c.id === dm && c.kind === 'dm'), 'a direct message conversation exists for each person');
+    ok((await A('POST', '/api/chat/send', { channel: dm, text: 'Hello Bob' })).s === 200, 'send a direct message');
+    ok((await Bo('GET', '/api/chat')).j.channels.find(c => c.id === dm).unread === 1, 'recipient sees one unread');
+    const ms = (await Bo('GET', '/api/chat/msgs?channel=' + dm)).j.msgs; ok(ms.length === 1 && ms[0].text === 'Hello Bob' && ms[0].name, 'recipient reads the message');
+    ok((await Bo('POST', '/api/chat/read', { channel: dm, seq: ms[0].id })).s === 200 && (await Bo('GET', '/api/chat')).j.channels.find(c => c.id === dm).unread === 0, 'reading clears unread');
+    const catId = (await C('GET', '/api/chat')).j.me, other = 'd' + Math.min(annId, catId) + '-' + Math.max(annId, catId);
+    ok((await Bo('GET', '/api/chat/msgs?channel=' + other)).s === 404 && (await Bo('POST', '/api/chat/send', { channel: other, text: 'spy' })).s === 404, 'cannot read or write other people\'s conversations');
+    ok((await A('POST', '/api/chat/send', { channel: dm, text: '   ' })).s === 400, 'empty message refused');
+    const tsk = (await A('GET', '/api/state')).j.state.tasks[0]; ok((await A('POST', '/api/chat/send', { channel: dm, text: 'Please check this', task: tsk.id })).s === 200 && (await Bo('GET', '/api/chat/msgs?channel=' + dm + '&after=' + ms[0].id)).j.msgs[0].task.title === tsk.title, 'a message can carry a task reminder');
+    const g = await Bo('POST', '/api/chat/group', { name: 'Sales team', members: [annId] }); ok(g.s === 200 && g.j.id, 'make a group');
+    ok((await A('POST', '/api/chat/send', { channel: g.j.id, text: 'Hi team' })).s === 200 && (await C('GET', '/api/chat/msgs?channel=' + g.j.id)).s === 404, 'group members can talk, outsiders cannot read');
+    ok((await C('POST', '/api/chat/group/' + g.j.id, { delete: true })).s === 404, 'an outsider cannot change a group');
+    ok((await Bo('POST', '/api/chat/group/' + g.j.id, { members: [annId, catId] })).s === 200 && (await C('GET', '/api/chat/msgs?channel=' + g.j.id)).s === 200, 'the owner adds a member');
+    ok((await Bo('POST', '/api/chat/send', { channel: 'all', text: 'Hi everyone' })).s === 200 && (await C('GET', '/api/chat/msgs?channel=all')).j.msgs.length === 1, 'everyone group reaches every login');
+    ok((await client()('GET', '/api/chat')).s === 401, 'messenger needs a login');
+    ok((await Bo('POST', '/api/chat/group/' + g.j.id, { delete: true })).s === 200 && (await Bo('GET', '/api/chat/msgs?channel=' + g.j.id)).s === 404, 'the owner deletes the group'); }
   // throttle
   let last; for (let i = 0; i < 12; i++) last = await client()('POST', '/api/login', { username: 'ann', password: 'wrong' + i }); ok(last.s === 429, 'login throttled');
   await stop(); console.log('api: all ' + n + ' checks passed'); process.exit(0);
