@@ -1,6 +1,6 @@
 /* ===== Quotations, purchase orders, credit notes, delivery receipts, landed cost, bank reconciliation ===== */
 function subBar(page) {
-  if (isSales()) return '';
+  if (isLite()) return '';
   const tabs = page === 'sales' ? [['invoices', 'Invoices'], ['orders', 'Quotations'], ['sorders', 'Sales orders'], ['jorders', 'Job orders'], ['credits', 'Credit notes'], ['deliveries', 'Delivery receipts']] : [['bills', 'Bills'], ['orders', 'Purchase orders'], ['credits', 'Supplier credits']];
   return `<div class="seg" role="group" aria-label="${page} section" style="margin-bottom:14px">${tabs.map(([k, l]) => `<button data-act="sub" data-p="${page}" data-k="${k}" aria-pressed="${ui.sub[page] === k}">${l}</button>`).join('')}</div>`;
 }
@@ -31,11 +31,11 @@ function orderRow(o) {
     <div class="amts"><span>Total</span><b>${num(o.total)}</b></div></div>
     <div class="row">
       ${canConv ? `<button class="btn sm" data-act="askConvert" data-id="${o.id}">${cust ? 'Convert to invoice' : 'Receive as bill'}</button>` : ''}
-      ${can('staff') && q && ['open', 'accepted'].includes(o.status) && !(o.progress && o.progress.length) ? `<button class="btn ghost sm" data-act="followUp" data-id="${o.id}" data-k="so">Create sales order</button><button class="btn ghost sm" data-act="followUp" data-id="${o.id}" data-k="jo">Create job order</button><button class="btn ghost sm" data-act="followUp" data-id="${o.id}" data-k="po">Create PO</button>` : ''}
-      ${can('staff') && o.kind === 'jo' && o.status === 'open' ? `<button class="btn ghost sm" data-act="ordStatus" data-id="${o.id}" data-k="done">Mark completed</button>` : ''}
+      ${(can('staff') || canJob()) && q && ['open', 'accepted'].includes(o.status) && !(o.progress && o.progress.length) ? `${can('staff') ? `<button class="btn ghost sm" data-act="followUp" data-id="${o.id}" data-k="so">Create sales order</button>` : ''}<button class="btn ghost sm" data-act="followUp" data-id="${o.id}" data-k="jo">Create job order</button>${can('staff') ? `<button class="btn ghost sm" data-act="followUp" data-id="${o.id}" data-k="po">Create PO</button>` : ''}` : ''}
+      ${canJob() && o.kind === 'jo' && o.status === 'open' ? `<button class="btn ghost sm" data-act="ordStatus" data-id="${o.id}" data-k="done">Mark completed</button>` : ''}
       ${canQuote() && q && o.status === 'open' ? `<button class="btn ghost sm" data-act="ordStatus" data-id="${o.id}" data-k="accepted">Mark accepted</button><button class="btn ghost sm" data-act="ordStatus" data-id="${o.id}" data-k="declined">Declined</button>` : ''}
-      ${(q ? canQuote() : can('staff')) && ['open', 'accepted'].includes(o.status) ? `<button class="btn ghost sm" data-act="editOrder" data-id="${o.id}">Edit</button>` : ''}
-      ${can('staff') && !q && o.status === 'open' ? `<button class="btn ghost sm" data-act="ordStatus" data-id="${o.id}" data-k="cancelled">Cancel order</button>` : ''}
+      ${(q ? canQuote() : o.kind === 'jo' ? canJob() : can('staff')) && ['open', 'accepted'].includes(o.status) ? `<button class="btn ghost sm" data-act="editOrder" data-id="${o.id}">Edit</button>` : ''}
+      ${(can('staff') || (o.kind === 'jo' && canJob())) && !q && o.status === 'open' ? `<button class="btn ghost sm" data-act="ordStatus" data-id="${o.id}" data-k="cancelled">Cancel order</button>` : ''}
       <button class="btn ghost sm" data-act="printOrder" data-id="${o.id}">Print</button>${attachBtn('order', o.id)}
       <button class="btn ghost sm" data-act="toggleDoc" data-id="${o.id}" aria-expanded="${open}">${open ? 'Hide details' : 'Details'}</button></div>
     ${open ? moreBtns('order', o, false) : ''}${reclassForm('order', o.id)}
@@ -51,12 +51,12 @@ function orderRow(o) {
 function viewOrders(kind) {
   const q = kind === 'quote'; const list = S.orders.filter(o => o.kind === kind).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id, undefined, { numeric: true }));
   const openTot = list.filter(o => ['open', 'accepted'].includes(o.status)).reduce((n, o) => n + o.total, 0);
-  const T = { quote: ['Quotations', 'Offers to customers. Nothing is posted to the books until you convert one into an invoice. An accepted quotation can also become a sales order, a job order or a purchase order.', 'New quotation', 'Open quotations'],
-    so: ['Sales orders', 'A customer\'s confirmed order. Nothing is posted until you convert it into an invoice. Create one from an accepted quotation, or start a new one here.', 'New sales order', 'Open sales orders'],
-    jo: ['Job orders', 'Work to be done for a customer, such as an installation. Mark it completed when the job is done, then convert it into an invoice. Nothing is posted before that.', 'New job order', 'Open job orders'],
-    po: ['Purchase orders', 'Orders to suppliers. Nothing is posted until the goods arrive and you receive the order as a bill.', 'New purchase order', 'Open orders'] }[kind];
-  return `<div class="pagehead"><div><h1>${T[0]}</h1><p>${T[1]}</p></div>
-    ${(kind === 'quote' ? canQuote() : can('staff')) && !ui.dOpen ? `<div class="row"><button class="btn" data-act="toggleD" data-kind="${kind}">${T[2]}</button></div>` : ''}</div>
+  const T = { quote: ['Quotations', 'Offers to customers. Nothing posts until you convert one to an invoice.', 'New quotation', 'Open quotations'],
+    so: ['Sales orders', 'Confirmed customer orders. Nothing posts until you invoice.', 'New sales order', 'Open sales orders'],
+    jo: ['Job orders', 'Jobs for customers. Complete the job, then convert to an invoice.', 'New job order', 'Open job orders'],
+    po: ['Purchase orders', 'Orders to suppliers. Nothing posts until you receive them as a bill.', 'New purchase order', 'Open orders'] }[kind];
+  return `<div class="pagehead"><div><h1>${T[0]}</h1><p class="help">${T[1]}</p></div>
+    ${(kind === 'quote' ? canQuote() : kind === 'jo' ? canJob() : can('staff')) && !ui.dOpen ? `<div class="row"><button class="btn" data-act="toggleD" data-kind="${kind}">${T[2]}</button></div>` : ''}</div>
     ${ui.dOpen === kind ? docForm(kind) : ''}
     <div class="totals"><span>${T[3]} <b>${money(openTot)}</b></span><span>Count <b>${list.filter(o => ['open', 'accepted'].includes(o.status)).length}</b></span></div>
     <section class="panel" style="padding-block:4px">${list.length ? list.map(orderRow).join('') : '<div class="empty">Nothing here yet.</div>'}</section>`;
@@ -80,7 +80,7 @@ function viewCredits(kind) {
   S.docs.filter(d => d.kind === kind && !d.void).forEach(d => (d.credits || []).forEach(k => rows.push({ d, k })));
   rows.sort((a, b) => b.k.date.localeCompare(a.k.date));
   const tot = rows.reduce((n, r) => n + r.k.amount, 0);
-  return `<div class="pagehead"><div><h1>${inv ? 'Credit notes' : 'Supplier credits'}</h1><p>${inv ? 'Reductions to invoices already issued. Create one from an invoice on the Invoices tab.' : 'Reductions to bills already recorded. Create one from a bill on the Bills tab.'}</p></div></div>
+  return `<div class="pagehead"><div><h1>${inv ? 'Credit notes' : 'Supplier credits'}</h1><p class="help">${inv ? 'Reductions to issued invoices. Create from an invoice.' : 'Reductions to recorded bills. Create from a bill.'}</p></div></div>
     <div class="totals"><span>Total credited <b>${money(tot)}</b></span><span>Count <b>${rows.length}</b></span></div>
     <section class="panel"><div class="tblbox"><table style="min-width:560px"><thead><tr><th>Number</th><th>Date</th><th>${inv ? 'Customer' : 'Supplier'}</th><th>Against</th><th>Reason</th><th class="r">Amount</th></tr></thead><tbody>
     ${rows.map(({ d, k }) => `<tr><td><b>${esc(k.no)}</b></td><td>${fmtDate(k.date)}</td><td class="acct">${esc(d.party)}</td><td>${esc(d.number)}</td><td class="small">${esc(k.reason || '')}</td><td class="num">${num(k.amount)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">None yet.</td></tr>'}</tbody></table></div></section>`;
@@ -100,7 +100,7 @@ function deliveryForm(d) {
 function viewDeliveries() {
   const list = S.orders.filter(o => o.kind === 'dr').sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id, undefined, { numeric: true }));
   const rcv = ui.rcv;
-  return `<div class="pagehead"><div><h1>Delivery receipts</h1><p>What has gone out to customers, and who signed for it. Create one from an invoice on the Invoices tab.</p></div></div>
+  return `<div class="pagehead"><div><h1>Delivery receipts</h1><p class="help">Goods delivered and who signed. Create from an invoice.</p></div></div>
     <section class="panel" style="padding-block:4px">${list.length ? list.map(o => `<div class="doc"><div class="doc-top"><div><b>${esc(o.number)}</b> ${orderChip(o)}
       <div class="muted small">${esc(o.party)} · invoice ${esc(o.invoiceNo)} · ${fmtDate(o.date)}${o.deliverTo ? ' · ' + esc(o.deliverTo) : ''}${o.status === 'delivered' && o.receivedBy ? ' · received by ' + esc(o.receivedBy) : ''}</div>
       <div class="small">${o.lines.map(l => esc(l.desc) + ' × ' + qtyFmt(l.qty)).join(', ')}</div>
@@ -149,7 +149,7 @@ function viewBank() {
   const cleared = acct ? reconBalance(S, acct, ticked) : 0, stmt = toCents(b.balance), diff = stmt - cleared;
   const hist = S.recons.filter(r => r.account === acct).sort((x, y) => y.date.localeCompare(x.date) || y.id.localeCompare(x.id, undefined, { numeric: true }));
   const book = a ? natBalance(a, totalsByAccount(S)[a.id]) : 0;
-  return `<div class="pagehead"><div><h1>Bank reconciliation</h1><p>Match your books to the bank statement. Tick the lines that appear on the statement; when the difference is zero, save. Ticked lines are then locked as cleared.</p></div></div>
+  return `<div class="pagehead"><div><h1>Bank reconciliation</h1><p class="help">Tick the lines on your bank statement. Save when the difference is zero.</p></div></div>
     <section class="panel stack"><div class="grid2"><label class="f" for="bk-acct">Account<select id="bk-acct" data-bind="bank.acct" data-rerender="1">${cashAccounts().map(x => `<option value="${x.id}" ${x.id === acct ? 'selected' : ''}>${esc(x.code + ' · ' + x.name)}</option>`).join('')}</select></label>
       <label class="f" for="bk-date">Statement date<input id="bk-date" type="date" value="${esc(b.date)}" data-bind="bank.date"></label>
       <label class="f" for="bk-bal">Ending balance on the statement (₱)<input id="bk-bal" class="mono" inputmode="decimal" value="${esc(b.balance)}" data-bind="bank.balance" data-rerender="1" placeholder="0.00"></label></div>
@@ -172,7 +172,7 @@ const ORD_ACTIONS = {
       go('purchases'); ui.dOpen = 'po'; ui.sub.purchases = 'orders'; ui.df = Object.assign(newDF('po'), { project: q.project || '', cc: q.cc || '', fromId: q.id, notes: 'For quotation ' + q.number, vatMode: q.vatMode, items: q.lines.map(l => ({ itemId: l.itemId || '', desc: l.desc, qty: String(l.qty), price: '', vat: l.vat, account: l.itemId ? '' : l.account })) });
       render(); window.scrollTo(0, 0); return;
     }
-    op('followUpOrder', { id: q.id, to, date: today }, to === 'so' ? 'Sales order created' : 'Job order created').then(ok => { if (ok) { go('sales'); ui.sub.sales = to === 'so' ? 'sorders' : 'jorders'; render(); } });
+    op('followUpOrder', { id: q.id, to, date: today }, to === 'so' ? 'Sales order created' : 'Job order created').then(ok => { if (ok) { goSales(to === 'so' ? 'sorders' : 'jorders'); render(); } });
   },
   sub: b => { ui.sub[b.dataset.p] = b.dataset.k; ui.dOpen = null; ui.df = null; ui.conv = null; ui.cf = null; ui.drf = null; ui.lcf = null; ui.err = ''; ui.rcv = null; render(); },
   askConvert: b => { ui.err = ''; ui.conv = { id: b.dataset.id, date: today, due: addDays(today, 30), wh: '', tn: {} }; render(); },
@@ -181,7 +181,7 @@ const ORD_ACTIONS = {
     const o = S.orders.find(x => x.id === b.dataset.id); ui.err = ''; ui.dOpen = o.kind;
     ui.df = { kind: o.kind, id: o.id, notes: o.notes || '', party: o.party, tin: o.tin || '', number: o.number, ref: '', date: o.date, due: o.due || '', project: o.project || '', cc: o.cc || '', vatMode: o.vatMode, ewtRate: String(o.ewtRate || 0),
       items: o.lines.map(l => ({ itemId: l.itemId || '', desc: l.desc, qty: String(l.qty), price: inputVal(l.price), vat: l.vat, account: l.itemId ? '' : l.account })) };
-    ui.sub[o.kind === 'po' ? 'purchases' : 'sales'] = { quote: 'orders', so: 'sorders', jo: 'jorders', po: 'orders' }[o.kind]; render(); window.scrollTo(0, 0);
+    ui.sub[o.kind === 'po' ? 'purchases' : 'sales'] = { quote: 'orders', so: 'sorders', jo: 'jorders', po: 'orders' }[o.kind]; if (ui.area === 'teams') ui.tab = o.kind === 'jo' ? 'jobs' : 'quotes'; render(); window.scrollTo(0, 0);
   },
   printOrder: b => { const o = S.orders.find(x => x.id === b.dataset.id); if (o) printHTML(orderPrintHTML(o)); },
   askCredit: b => { ui.err = ''; ui.pf = null; ui.cf = { docId: b.dataset.id, date: today, reason: '', restock: false, q: {} }; render(); },

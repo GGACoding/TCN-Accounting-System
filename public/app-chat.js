@@ -59,9 +59,9 @@ function chatGroupForm() {
 }
 function viewChat() {
   const c = ui.chat; if (!c.loaded) { chatLoad(true); return '<div class="pagehead"><div><h1>Messages</h1></div></div><div class="empty">Loading…</div>'; }
-  if (c.ng) return `<div class="pagehead"><div><h1>Messages</h1><p>Talk to anyone who has a login, or make a group.</p></div></div>${chatGroupForm()}`;
+  if (c.ng) return `<div class="pagehead"><div><h1>Messages</h1><p class="help">Message anyone with a login, or start a group.</p></div></div>${chatGroupForm()}`;
   const x = chatCur();
-  return `<div class="pagehead"><div><h1>Messages</h1><p>Talk to anyone who has a login, or make a group. Everyone is in the Everyone group.</p></div><div class="row"><button class="btn ghost" data-act="chatNewGroup">New group</button><button class="btn ghost" data-act="chatLeave">Back to the app</button></div></div>
+  return `<div class="pagehead"><div><h1>Messages</h1><p class="help">Message anyone with a login, or start a group.</p></div><div class="row"><button class="btn ghost" data-act="chatNewGroup">New group</button><button class="btn ghost" data-act="chatLeave">Back to the app</button></div></div>
   <div class="chat ${x ? 'has-open' : ''}"><nav class="chat-list" id="chat-list" aria-label="Conversations">${chatListHTML()}</nav>
     <section class="chat-thread" aria-label="Conversation">${x ? `<div class="chat-head" id="chat-head">${chatHeadHTML()}</div><div class="chat-msgs" id="chat-msgs" role="log" aria-live="polite">${chatMsgsHTML()}</div>
       <form class="chat-form" data-form="chatsend" novalidate>${c.task ? `<div class="chat-attach small"><span>${icon('list')} Task: ${esc(c.task.title)}</span><button type="button" class="btn ghost sm" data-act="chatTaskClear" aria-label="Remove task">&times;</button></div>` : ''}${c.err ? `<div class="err" role="alert">${esc(c.err)}</div>` : ''}

@@ -12,12 +12,12 @@ function viewImport() {
     <label class="f" for="imp-kind">Type of data<select id="imp-kind" data-bind="impKind" data-change="impKind">${Object.keys(IMPORT_KINDS).map(k => `<option value="${k}" ${k === ui.impKind ? 'selected' : ''}>${esc(IMPORT_KINDS[k].label)}</option>`).join('')}</select></label>
     <p class="muted" style="margin:0">${esc(K.hint)}</p>
     <div class="tblbox"><table class="grid"><thead><tr>${K.cols.map(c => `<th style="text-align:left">${esc(c)}${K.need.includes(c) ? ' *' : ''}</th>`).join('')}</tr></thead><tbody>${K.sample.map(r => `<tr>${r.map(c => `<td style="text-align:left">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-    <p class="muted small" style="margin:0">* required. The first row of your file must be the column headings, in any order. Other columns are ignored.</p>
+    <p class="help muted small" style="margin:0">* required. Row 1 must be column headings, in any order. Extra columns are ignored.</p>
     <div class="row"><button class="btn ghost sm" data-act="impTemplate" data-ex="0">Download blank template</button><button class="btn ghost sm" data-act="impTemplate" data-ex="1">Download with example rows</button></div>
-    <p class="muted small" style="margin:0">Working in Excel? Choose Save As, then CSV UTF-8 (comma delimited).</p></div>`;
+    <p class="help muted small" style="margin:0">In Excel: Save As, CSV UTF-8.</p></div>`;
   const file = `<div class="panel stack"><h2>2. Choose your file</h2>
     <div class="row"><label class="btn" for="imp-file" style="cursor:pointer">Choose CSV file</label><input id="imp-file" type="file" accept=".csv,text/csv,text/plain" hidden>${im ? `<span class="muted">${esc(im.name)}</span>` : ''}</div>
-    <p class="muted small" style="margin:0">Nothing is saved yet. You will see exactly what will happen first.</p>
+    <p class="help muted small" style="margin:0">Nothing is saved until you confirm the preview.</p>
     ${ui.err && !im ? `<div class="err" role="alert">${esc(ui.err)}</div>` : ''}</div>`;
   let prev = '';
   if (im) {
@@ -30,12 +30,12 @@ function viewImport() {
       <details><summary class="muted">First rows of your file</summary><div class="tblbox"><table class="grid"><thead><tr>${head.map(c => `<th style="text-align:left">${esc(c)}</th>`).join('')}</tr></thead><tbody>${body.map(row => `<tr>${head.map((_, i) => `<td style="text-align:left">${esc(row[i] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>
       ${ui.err ? `<div class="err" role="alert">${esc(ui.err)}</div>` : ''}
       <div class="row"><button class="btn" data-act="impRun" ${ok ? '' : 'disabled'}>Import ${r.added} ${r.added === 1 ? 'record' : 'records'}</button><button class="btn ghost" data-act="impClear">Cancel</button></div>
-      ${K === IMPORT_KINDS.journal ? '<p class="muted small" style="margin:0">Imported entries are ordinary journal entries. If one is wrong, reverse it from the Journal.</p>' : ''}</div>`;
+      ${K === IMPORT_KINDS.journal ? '<p class="help muted small" style="margin:0">Imported entries are normal journal entries; reverse any wrong one from the Journal.</p>' : ''}</div>`;
   }
   const finished = done ? `<div class="panel stack" role="status"><h2>Import finished</h2><p style="margin:0">${esc(done.msg)}</p><div class="row"><a class="btn" href="#${IMP_TAB[done.kind]}">View them</a><button class="btn ghost" data-act="impClear">Import something else</button></div></div>` : '';
-  return `<div class="pagehead"><div><h1>Import data</h1><p>Bring in customers, items, accounts or journal entries (such as opening balances) from a spreadsheet.</p></div></div>
+  return `<div class="pagehead"><div><h1>Import data</h1><p class="help">Import customers, items, accounts or opening balances from a spreadsheet.</p></div></div>
     ${finished}${pick}${file}${prev}
-    <p class="muted small">Only administrators can import. Imports are all or nothing: if any row has a problem, nothing is saved.</p>`;
+    <p class="muted small">Admins only. All or nothing: one bad row and nothing is saved.</p>`;
 }
 function importFile(el) {
   const file = el.files && el.files[0]; if (!file) return;

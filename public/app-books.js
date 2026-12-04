@@ -52,10 +52,10 @@ function viewOverview() {
 function newLine() { return { itemId: '', desc: '', qty: '1', price: '', vat: 'vat', account: '', tn: '' }; }
 const ord2 = k => k === 'quote' || k === 'po' || k === 'so' || k === 'jo';
 const vatTag = o => o.vatAdj === 'percent' ? o.vatPct + '% (as entered)' : o.vatAdj === 'amount' ? 'as entered' : S.settings.vatRate + '%';
-function newDF(kind) { return { kind, id: '', vatAdj: 'auto', vatPct: '', vatAmt: '', notes: '', party: '', tin: '', number: '', ref: '', date: today, due: addDays(today, 30), project: '', vatMode: 'exclusive', ewtRate: '0', wh: '', payNow: false, payAcct: '', payRef: '', cc: '', poNo: '', allowDup: false, cur: 'PHP', rate: '', items: [newLine()] }; }
+function newDF(kind) { return { kind, id: '', vatAdj: 'auto', vatPct: '', vatAmt: '', notes: '', party: '', tin: '', number: '', ref: '', date: today, due: addDays(today, 30), project: '', vatMode: 'exclusive', ewtRate: '0', atc: '', wh: '', payNow: false, payAcct: '', payRef: '', cc: '', poNo: '', allowDup: false, cur: 'PHP', rate: '', items: [newLine()] }; }
 function dfParams() {
   const f = ui.df;
-  return { kind: f.kind, id: f.id || '', notes: f.notes || '', party: f.party, tin: f.tin, number: f.number, ref: f.ref, date: f.date, due: f.due, project: f.project, fromId: f.fromId || '', vatMode: f.vatMode, vatAdj: ord2(f.kind) ? 'auto' : f.vatAdj, vatPct: f.vatPct, vatAmt: toCents(f.vatAmt || 0), ewtRate: Number(f.ewtRate) || 0, wh: f.wh || '', cc: f.cc || '', poNo: f.poNo || '', cur: f.cur || 'PHP', rate: Number(f.rate) || 0, allowDup: !!f.allowDup, replaces: f.replaces || '', reason: f.reason || '', payAccount: f.payNow && (!f.cur || f.cur === 'PHP') && !f.id && (f.kind === 'invoice' || f.kind === 'bill') ? f.payAcct : '', payRef: f.payNow ? f.payRef : '',
+  return { kind: f.kind, id: f.id || '', notes: f.notes || '', party: f.party, tin: f.tin, number: f.number, ref: f.ref, date: f.date, due: f.due, project: f.project, fromId: f.fromId || '', vatMode: f.vatMode, vatAdj: ord2(f.kind) ? 'auto' : f.vatAdj, vatPct: f.vatPct, vatAmt: toCents(f.vatAmt || 0), ewtRate: Number(f.ewtRate) || 0, atc: (f.atc || '').trim().toUpperCase(), wh: f.wh || '', cc: f.cc || '', poNo: f.poNo || '', cur: f.cur || 'PHP', rate: Number(f.rate) || 0, allowDup: !!f.allowDup, replaces: f.replaces || '', reason: f.reason || '', payAccount: f.payNow && (!f.cur || f.cur === 'PHP') && !f.id && (f.kind === 'invoice' || f.kind === 'bill') ? f.payAcct : '', payRef: f.payNow ? f.payRef : '',
     items: f.items.map(i => ({ itemId: i.itemId || null, desc: i.desc, qty: i.qty, price: toCents(i.price), vat: i.vat, account: i.account, tracking: ord2(f.kind) ? undefined : trackParseFor(i.itemId, i.tn, Number(i.qty) || 0) })) };
 }
 function lineAmount(l) { return rnd(q3(Number(l.qty) || 0) * toCents(l.price)); }
@@ -106,7 +106,7 @@ function docForm(kind) {
       ${!ord && multiWh() ? whSel('df-wh', 'df.wh', f.wh, { label: inv ? 'Take stock from' : 'Receive stock into', change: 'dfWh' }) : ''}
       ${on ? `<label class="f" for="df-vatmode">Prices<select id="df-vatmode" data-bind="df.vatMode"><option value="exclusive" ${f.vatMode === 'exclusive' ? 'selected' : ''}>Exclude VAT (VAT added on top)</option><option value="inclusive" ${f.vatMode === 'inclusive' ? 'selected' : ''}>Include VAT</option></select></label>` : ''}
       ${on && !ord ? `<label class="f" for="df-vatadj">VAT amount<select id="df-vatadj" data-bind="df.vatAdj" data-rerender="1"><option value="auto" ${f.vatAdj === 'auto' ? 'selected' : ''}>Automatic (${S.settings.vatRate}%)</option><option value="percent" ${f.vatAdj === 'percent' ? 'selected' : ''}>Enter a percentage</option><option value="amount" ${f.vatAdj === 'amount' ? 'selected' : ''}>Enter the exact amount</option></select></label>${f.vatAdj === 'percent' ? `<label class="f" for="df-vatpct">VAT rate (%)<input id="df-vatpct" class="mono" inputmode="decimal" value="${esc(f.vatPct)}" data-bind="df.vatPct" data-rerender="1" placeholder="e.g. 5"></label>` : f.vatAdj === 'amount' ? `<label class="f" for="df-vatamt">VAT, exactly as on the ${inv ? 'invoice' : 'supplier invoice'}<input id="df-vatamt" class="mono" inputmode="decimal" value="${esc(f.vatAmt)}" data-bind="df.vatAmt" data-rerender="1" placeholder="0.00"></label>` : ''}` : ''}
-      ${inv ? '' : `<label class="f" for="df-ewt">Tax withheld from supplier (EWT)<select id="df-ewt" data-bind="df.ewtRate" data-update="1">${EWT_PRESETS.map(([r, l]) => `<option value="${r}" ${String(f.ewtRate) === String(r) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`}
+      ${inv ? '' : `<label class="f" for="df-ewt">Tax withheld from supplier (EWT)<select id="df-ewt" data-bind="df.ewtRate" data-update="1">${EWT_PRESETS.map(([r, l]) => `<option value="${r}" ${String(f.ewtRate) === String(r) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>${Number(f.ewtRate) > 0 ? `<label class="f" for="df-atc">ATC code (for BIR Form 2307)<input id="df-atc" list="atc-list" value="${esc(f.atc || '')}" data-bind="df.atc" placeholder="e.g. WC158" autocomplete="off" maxlength="5"><datalist id="atc-list">${ATC_CODES.map(([c, l]) => `<option value="${c}">${esc(l)}</option>`).join('')}</datalist></label>` : ''}`}
     </div>
     ${ord ? `<label class="f" for="df-notes">Notes shown on the printed document<input id="df-notes" value="${esc(f.notes)}" data-bind="df.notes" placeholder="Terms, delivery, validity…"></label>` : ''}
     ${dl('dl-parties', parties)}${dl('dl-projects', projectNames(S))}
@@ -193,7 +193,7 @@ function docRow(d) {
 function depositForm() {
   const f = ui.dep;
   return `<form class="panel stack" data-form="deposit" novalidate><h2>Receive a down payment</h2>
-    <p class="muted small" style="margin:0">Money received before you invoice. It is held as a customer deposit and applied when you record payment on the invoice, choosing Customer Deposits as the account.</p>
+    <p class="help muted small" style="margin:0">Money received before invoicing. Apply it when you record payment, using Customer Deposits as the account.</p>
     <div class="grid2">
       <label class="f" for="dp-party">Customer<input id="dp-party" list="dl-parties" value="${esc(f.party)}" data-bind="dep.party" autocomplete="off"></label>
       <label class="f" for="dp-date">Date<input id="dp-date" type="date" value="${esc(f.date)}" data-bind="dep.date"></label>
@@ -207,7 +207,7 @@ function depositForm() {
     <div class="row"><button class="btn" type="submit">Save down payment</button><button type="button" class="btn ghost" data-act="toggleDep">Cancel</button></div></form>`;
 }
 function viewDocs(kind) {
-  if (isSales() && kind === 'invoice') return viewOrders('quote');
+  if (isLite() && kind === 'invoice') return viewOrders('quote');
   const page = kind === 'invoice' ? 'sales' : 'purchases', sub = ui.sub[page];
   const body = sub === 'orders' ? viewOrders(kind === 'invoice' ? 'quote' : 'po') : sub === 'sorders' && kind === 'invoice' ? viewOrders('so') : sub === 'jorders' && kind === 'invoice' ? viewOrders('jo') : sub === 'credits' ? viewCredits(kind) : sub === 'deliveries' && kind === 'invoice' ? viewDeliveries() : viewDocsMain(kind);
   return subBar(page) + body;
@@ -220,7 +220,7 @@ function viewDocsMain(kind) {
   list = list.filter(flt).filter(d => !q || (d.number + ' ' + d.party + ' ' + d.project + ' ' + d.ref).toLowerCase().includes(q));
   const overdue = S.docs.filter(d => d.kind === kind && docStatus(S, d, today) === 'overdue').reduce((n, d) => n + docBalance(d), 0);
   const dep = acctByCode(S, S.settings.defaults.deposits); const depBal = dep ? natBalance(dep, totalsByAccount(S)[dep.id]) : 0;
-  return `<div class="pagehead"><div><h1>${inv ? 'Sales' : 'Purchases'}</h1><p>${inv ? 'Sales invoices to customers. Saving one posts the journal entry, VAT and the cost of goods sold for you.' : 'Bills from suppliers. Saving one posts the journal entry, input VAT, withholding tax and adds items to stock.'}</p></div>
+  return `<div class="pagehead"><div><h1>${inv ? 'Sales' : 'Purchases'}</h1><p class="help">${inv ? 'Invoices to customers. Saving posts the entry, VAT and cost of goods sold.' : 'Bills from suppliers. Saving posts the entry, input VAT and withholding tax, and adds stock.'}</p></div>
     ${can('staff') && !ui.dOpen && !ui.dep ? `<div class="row"><button class="btn" data-act="toggleD" data-kind="${kind}">${inv ? 'New invoice' : 'New bill'}</button>${inv ? '<button class="btn ghost" data-act="toggleDep">Receive down payment</button>' : ''}</div>` : ''}</div>
     ${ui.dOpen === kind ? docForm(kind) : ''}${inv && ui.dep ? depositForm() : ''}
     <div class="totals"><span>${inv ? 'Receivable' : 'Payable'} <b>${money(openBalance(S, kind))}</b></span><span>Overdue <b>${money(overdue)}</b></span>${inv ? `<span>Customer deposits held <b>${money(depBal)}</b></span>` : ''}</div>
@@ -263,7 +263,7 @@ function adjForm() {
   const f = ui.adjForm; const ctl = controlIds(S);
   const it = S.items.find(x => x.id === f.itemId); const q = Number(f.qty) || 0;
   return `<form class="panel stack" data-form="adjust" novalidate><h2>Adjust stock</h2>
-    <p class="muted small" style="margin:0">Use this for opening stock, counts that differ from the records, and damaged or lost goods. Normal purchases go through Bills and sales through Invoices.</p>
+    <p class="help muted small" style="margin:0">For opening stock, count differences and damaged or lost goods. Normal buying and selling go through Bills and Invoices.</p>
     <div class="grid2">
       <label class="f" for="ad-item">Item<select id="ad-item" data-bind="adjForm.itemId" data-change="adjItem"><option value="">Choose item</option>${S.items.map(x => `<option value="${x.id}" ${f.itemId === x.id ? 'selected' : ''}>${esc(x.sku + ' · ' + x.name)}</option>`).join('')}</select></label>
       <label class="f" for="ad-date">Date<input id="ad-date" type="date" value="${esc(f.date)}" data-bind="adjForm.date"></label>
@@ -274,7 +274,7 @@ function adjForm() {
       <label class="f" for="ad-project">Project (optional)<input id="ad-project" list="dl-projects" value="${esc(f.project)}" data-bind="adjForm.project" autocomplete="off"></label>${ccSel('ad-cc', 'adjForm.cc', f.cc)}
       <label class="f" for="ad-memo">Note (optional)<input id="ad-memo" value="${esc(f.memo)}" data-bind="adjForm.memo"></label></div>
     ${it && it.track ? trackBox('ad-tn', 'adjForm.tn', f.tn, it, f.wh, q < 0) : ''}
-    <p class="muted small" style="margin:0">Opening stock: use Capital Stock or Retained Earnings. Losses and write-offs: use Inventory Adjustments & Shrinkage.</p>
+    <p class="help muted small" style="margin:0">Opening stock: Capital Stock or Retained Earnings. Losses: Inventory Adjustments &amp; Shrinkage.</p>
     ${ui.err ? `<div class="err" role="alert">${esc(ui.err)}</div>` : ''}
     <div class="row"><button class="btn" type="submit">Post adjustment</button><button type="button" class="btn ghost" data-act="closeAdj">Cancel</button></div></form>`;
 }
@@ -289,7 +289,7 @@ function viewInventory() {
       ${c.rows.map(r => { const m = r.move, d = m.docId ? S.docs.find(x => x.id === m.docId) : null; const label = { bill: 'Purchase', invoice: 'Sale', adjust: 'Adjustment', void: 'Void', credit: 'Credit note', transfer: 'Transfer', landed: 'Landed cost' }[m.kind]; return `<tr><td style="white-space:nowrap">${fmtDate(m.date)}</td><td class="acct">${label}${d ? ' · ' + esc(d.number) : ''}</td><td class="num">${qtyFmt(m.qty)}</td><td class="num">${num(m.value)}</td><td class="num">${qtyFmt(r.qty)}</td><td class="num">${num(r.value)}</td></tr>`; }).join('') || '<tr><td colspan="6" class="muted">No movements yet.</td></tr>'}
       </tbody></table></div></section>`;
   }
-  return `<div class="pagehead"><div><h1>Inventory</h1><p>Items you buy and sell, with quantity on hand and moving-average cost. Buying on a bill adds stock; selling on an invoice removes it and posts the cost.</p></div>
+  return `<div class="pagehead"><div><h1>Inventory</h1><p class="help">Items with quantity on hand and average cost. Bills add stock; invoices remove it.</p></div>
     ${can('staff') && !ui.itemForm && !ui.adjForm && !ui.trf ? `<div class="row"><button class="btn" data-act="newItem">New item</button><button class="btn ghost" data-act="newAdj">Adjust stock</button>${multiWh() ? '<button class="btn ghost" data-act="newTr">Move between warehouses</button>' : ''}${can('admin') && !ui.whf ? '<button class="btn ghost" data-act="openWh">Warehouses</button>' : ''}</div>` : ''}</div>
   <div class="totals"><span>Items <b>${sv.rows.length}</b></span><span>Stock value at cost <b>${money(sv.total)}</b></span><span>To reorder <b>${lowStock(S).length}</b></span></div>
   ${lowStock(S).length ? `<div class="note"><b>Running low:</b> ${lowStock(S).slice(0, 8).map(r => esc(r.item.name) + ' (' + qtyFmt(r.qty) + ' left, reorder at ' + qtyFmt(r.item.reorder) + ')').join('; ')}</div>` : ''}
@@ -306,7 +306,7 @@ function viewInventory() {
 function viewContacts() {
   const q = ui.cSearch.trim().toLowerCase(); const f = ui.partyForm;
   const list = S.parties.slice().sort((a, b) => a.name.localeCompare(b.name)).filter(p => !q || (p.name + ' ' + p.tin).toLowerCase().includes(q));
-  return `<div class="pagehead"><div><h1>Contacts</h1><p>Customers and suppliers. Contacts are added automatically when you save an invoice or bill. Add the TIN and address here, since they are needed for tax records.</p></div>
+  return `<div class="pagehead"><div><h1>Contacts</h1><p class="help">Customers and suppliers. Added when you save an invoice or bill. Add the TIN and address for tax records.</p></div>
     ${can('staff') && !f ? '<button class="btn" data-act="newParty">New contact</button>' : ''}</div>
   ${f ? `<form class="panel stack" data-form="party" novalidate><h2>${f.id ? 'Edit contact' : 'New contact'}</h2><div class="grid2">
     <label class="f" for="pt-name">Name<input id="pt-name" value="${esc(f.name)}" data-bind="partyForm.name"></label>

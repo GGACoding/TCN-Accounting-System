@@ -256,6 +256,66 @@ let n = 0; const ok = (c, m) => { assert(c, m); n++; };
   ok((await fetch(B + '/.env')).status === 404 && (await fetch(B + '/..%2fserver.js')).status !== 200, 'dotfiles and traversal blocked');
   const lg = await fetch(B + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'tcn' }, body: JSON.stringify({ username: 'ann', password: 'password-1' }) }); ok(/SameSite=Strict/.test(lg.headers.get('set-cookie')) && /HttpOnly/.test(lg.headers.get('set-cookie')), 'cookie is HttpOnly + Strict');
   ok((await A3('POST', '/api/users', { username: 'weakling', name: 'W', password: 'password', role: 'viewer' })).s === 400, 'weak password refused');
+  // v2.6: delete employee, type, leave credits, admin link
+  { await A('POST', '/api/login', { username: 'ann', password: 'password-1' });
+    const sv = await A('POST', '/api/op', { op: 'payroll.saveEmployee', args: { name: 'Delia Temp', rateType: 'monthly', monthly: 2000000, type: 'parttime', leaveCredits: { vacation: 5, sick: 3, service: 5, other: 0 } } }); ok(sv.s === 200, 'save employee with type and leave credits');
+    const dl = (await A('GET', '/api/payroll')).j.payroll.employees; const emp = dl && dl.find(e => e.name === 'Delia Temp');
+    if (emp) { ok(emp.type === 'parttime' && emp.leaveDays === 13, 'type kept and leave days are the sum');
+      ok((await A('POST', '/api/op', { op: 'payroll.saveEmployee', args: { name: 'X', rateType: 'monthly', monthly: 100000, type: 'wizard' } })).s === 400, 'unknown employment type refused');
+      const lk = await A('POST', '/api/users/' + (await A('GET', '/api/users')).j.users.find(u => u.username === 'ann').id, { empId: emp.id }); ok(lk.s === 200, 'admin links their own login to an employee');
+      ok((await A('POST', '/api/op', { op: 'payroll.deleteEmployee', args: { id: emp.id } })).s === 200, 'employee with no history is deleted');
+      ok((await A('GET', '/api/users')).j.users.find(u => u.username === 'ann').empId === '', 'deleting clears the login link'); }
+    else ok(false, 'could not find the new employee in state'); }
+  // v2.7: petty cash
+  { await A('POST', '/api/login', { username: 'ann', password: 'password-1' });
+    const bank = (await A('GET', '/api/state')).j.state.accounts.find(a => a.code === '1020');
+    const emp = (await A('POST', '/api/op', { op: 'payroll.saveEmployee', args: { name: 'Petty Pat', rateType: 'monthly', monthly: 2000000 } })).j.payroll.employees.find(e => e.name === 'Petty Pat');
+    ok((await A('POST', '/api/users', { name: 'Pat', username: 'pat', role: 'viewer', password: 'password-9p', acct: false, hr: true, empId: emp.id })).s === 200, 'create an employee login');
+    const PT = client(); ok((await PT('POST', '/api/login', { username: 'pat', password: 'password-9p' })).s === 200, 'employee signs in');
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const claim = { date: new Date().toISOString().slice(0, 10), vendor: 'National Bookstore', desc: 'Folders', cat: 'supplies', amount: 112, vat: true, name: 'r.png', type: 'image/png', data: png };
+    ok((await PT('POST', '/api/op', { op: 'hr.pettySubmit', args: Object.assign({}, claim, { data: '' }) })).s === 400, 'a claim needs a receipt');
+    ok((await PT('POST', '/api/op', { op: 'hr.pettySubmit', args: Object.assign({}, claim, { type: 'text/plain' }) })).s === 400, 'receipt must be a picture or PDF');
+    ok((await PT('POST', '/api/op', { op: 'hr.pettySubmit', args: claim })).s === 200, 'employee submits a claim with a receipt');
+    const me = (await PT('GET', '/api/hr/me')).j; const pc = me.petty[0]; ok(me.petty.length === 1 && pc.status === 'pending' && pc.amount === 11200, 'employee sees own claim');
+    ok((await PT('GET', '/api/pettyfile/' + pc.id)).s === 200, 'employee opens own receipt');
+    ok((await PT('POST', '/api/op', { op: 'pettyDecide', args: { id: pc.id, decision: 'approve' } })).s === 403, 'employee cannot approve');
+    ok((await A('GET', '/api/state')).j.state.petty.some(c => c.id === pc.id), 'accounting sees the claim');
+    const ex = (await A('GET', '/api/state')).j.state.accounts.find(a => a.code === '6300'), today = claim.date;
+    ok((await A('POST', '/api/op', { op: 'pettyDecide', args: { id: pc.id, decision: 'approve', account: ex.id, vat: true, date: today } })).s === 400, 'cannot approve with an empty fund');
+    ok((await A('POST', '/api/op', { op: 'pettyReplenish', args: { date: today, amount: 5000, from: bank.id } })).s === 200, 'replenish the fund');
+    const ap = await A('POST', '/api/op', { op: 'pettyDecide', args: { id: pc.id, decision: 'approve', account: ex.id, vat: true, date: today } }); ok(ap.s === 200 && ap.j.state.petty.find(c => c.id === pc.id).status === 'approved', 'approve posts the claim');
+    ok((await PT('POST', '/api/op', { op: 'hr.pettyCancel', args: { id: pc.id } })).s === 400, 'an approved claim cannot be withdrawn');
+    ok((await PT('POST', '/api/op', { op: 'hr.pettySubmit', args: claim })).s === 200, 'second claim');
+    const p2 = (await PT('GET', '/api/hr/me')).j.petty.find(c => c.status === 'pending');
+    ok((await A('POST', '/api/op', { op: 'pettyDecide', args: { id: p2.id, decision: 'reject', note: '' } })).s === 400 && (await A('POST', '/api/op', { op: 'pettyDecide', args: { id: p2.id, decision: 'reject', note: 'Receipt is unclear' } })).s === 200, 'reject needs a reason');
+    ok((await PT('GET', '/api/hr/me')).j.petty.find(c => c.id === p2.id).note === 'Receipt is unclear', 'employee sees the reason');
+    ok((await PT('POST', '/api/op', { op: 'hr.pettySubmit', args: claim })).s === 200 && (await PT('POST', '/api/op', { op: 'hr.pettyCancel', args: { id: (await PT('GET', '/api/hr/me')).j.petty.find(c => c.status === 'pending').id } })).s === 200, 'employee withdraws a waiting claim');
+    ok((await Bo('GET', '/api/pettyfile/' + pc.id)).s === 200, 'staff open receipts'); }
+  // teams-only login
+  { await A('POST', '/api/login', { username: 'ann', password: 'password-1' });
+    ok((await A('POST', '/api/users', { name: 'Tomas', username: 'tomas', role: 'viewer', password: 'password-9t', acct: false, hr: false, teams: false })).s === 400, 'a login needs at least one area');
+    ok((await A('POST', '/api/users', { name: 'Tomas', username: 'tomas', role: 'viewer', password: 'password-9t', acct: false, teams: true })).s === 200, 'create a Teams-only login');
+    const TT = client(); ok((await TT('POST', '/api/login', { username: 'tomas', password: 'password-9t' })).j.user.teams === true, 'Teams-only login signs in with Teams');
+    const st = (await TT('GET', '/api/state')).j.state; ok(Array.isArray(st.tasks) && st.tasks.length > 0 && st.projects.length > 0 && st.entries.length === 0 && st.docs.length === 0 && st.accounts.every(a => a.type === 'revenue') && st.parties.every(x => x.kind !== 'supplier'), 'Teams-only state has tasks and projects but no books');
+    const pj = st.projects[0].id; const sv = await TT('POST', '/api/op', { op: 'saveTask', args: { projectId: pj, title: 'Call the supplier', assignee: 'ann', status: 'todo', priority: 'normal' } }); ok(sv.s === 200, 'Teams-only login adds a task');
+    const nt = (await TT('GET', '/api/state')).j.state.tasks.find(x => x.title === 'Call the supplier'); ok(nt && (await TT('POST', '/api/op', { op: 'setTaskStatus', args: { id: nt.id, status: 'doing' } })).s === 200, 'and moves it');
+    ok((await TT('POST', '/api/op', { op: 'postEntry', args: {} })).s === 403, 'but cannot post entries');
+    { const it = st.items[0] || null, ln = it ? { itemId: it.id, qty: 2, price: 150000, vat: 'vat' } : { desc: 'Install', qty: 2, price: 150000, vat: 'vat', account: st.accounts[0].id };
+      const pr = await TT('POST', '/api/op', { op: 'saveProject', args: { name: 'Teams Tower', customer: 'Teams Client', status: 'active' } }); ok(pr.s === 200 && pr.j.state.projects.some(x => x.name === 'Teams Tower'), 'Teams-only login creates a project');
+      const q = await TT('POST', '/api/op', { op: 'saveOrder', args: { kind: 'quote', party: 'Teams Client', date: '2026-11-01', project: 'Teams Tower', items: [ln] } }); ok(q.s === 200 && q.j.state.orders.some(o => o.kind === 'quote' && o.project === 'Teams Tower'), 'creates a quotation');
+      const qo = q.j.state.orders.find(o => o.kind === 'quote' && o.project === 'Teams Tower');
+      const jo = await TT('POST', '/api/op', { op: 'saveOrder', args: { kind: 'jo', party: 'Teams Client', date: '2026-11-02', project: 'Teams Tower', items: [ln] } }); ok(jo.s === 200 && jo.j.state.orders.some(o => o.kind === 'jo'), 'creates a job order');
+      const fu = await TT('POST', '/api/op', { op: 'followUpOrder', args: { id: qo.id, to: 'jo', date: '2026-11-03' } }); ok(fu.s === 200, 'turns a quotation into a job order');
+      const j1 = jo.j.state.orders.find(o => o.kind === 'jo'); ok((await TT('POST', '/api/op', { op: 'setOrderStatus', args: { id: j1.id, status: 'done' } })).s === 200, 'marks a job order completed');
+      ok((await TT('POST', '/api/op', { op: 'saveOrder', args: { kind: 'so', party: 'Teams Client', date: '2026-11-01', items: [ln] } })).s === 403 && (await TT('POST', '/api/op', { op: 'saveOrder', args: { kind: 'po', party: 'X', date: '2026-11-01', items: [ln] } })).s === 403, 'but not sales or purchase orders');
+      ok((await TT('POST', '/api/op', { op: 'followUpOrder', args: { id: qo.id, to: 'so', date: '2026-11-03' } })).s === 403 && (await TT('POST', '/api/op', { op: 'convertOrder', args: { id: j1.id } })).s === 403, 'and cannot turn orders into invoices');
+      const sA = (await A('GET', '/api/state')).j.state; ok(sA.orders.some(o => o.kind === 'jo' && o.project === 'Teams Tower') && sA.projects.some(x => x.name === 'Teams Tower'), 'Accounting sees them in the same books'); }
+    ok((await TT('GET', '/api/people')).j.people.some(p => p.username === 'ann') && (await A('GET', '/api/people')).j.people.some(p => p.username === 'tomas'), 'people list includes Teams logins');
+    ok((await TT('GET', '/api/reports/trial')).s !== 200 && (await TT('GET', '/api/users')).s === 403, 'no reports and no Team page');
+    ok((await TT('GET', '/api/chat')).s === 200, 'Teams-only login can message');
+    const uid = (await A('GET', '/api/users')).j.users.find(u => u.username === 'tomas').id; ok((await A('POST', '/api/users/' + uid, { teams: false })).s === 400, 'cannot switch off the only area');
+    ok((await A('POST', '/api/users/' + uid, { acct: true })).s === 200 && (await TT('GET', '/api/state')).j.state.entries.length >= 0, 'giving Accounting as well works'); }
   // messenger
   { await A('POST', '/api/login', { username: 'ann', password: 'password-1' });
     const sa = (await A('GET', '/api/chat')).j, sb = (await Bo('GET', '/api/chat')).j; ok(sa.channels.some(c => c.id === 'all') && sa.people.length >= 3, 'messenger lists people and the Everyone group');

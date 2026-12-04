@@ -8,7 +8,7 @@ function journalForm() {
   const f = ui.jf, ctl = controlIds(S);
   const list = S.accounts.filter(a => !ctl.includes(a.id));
   return `<form class="panel stack" data-form="journal" novalidate><h2>New journal entry</h2>
-    <p class="muted small" style="margin:0">For anything that is not an invoice, bill, stock change or payroll run: rent, bank charges, capital, tax remittances, depreciation. Receivables, payables and inventory are updated only by their own screens.</p>
+    <p class="help muted small" style="margin:0">For anything that is not an invoice, bill, stock change or payroll run, such as rent, bank charges, capital or depreciation.</p>
     <div class="grid2">
       <label class="f" for="jf-date">Date<input id="jf-date" type="date" value="${esc(f.date)}" data-bind="jf.date"></label>
       <label class="f" for="jf-ref">Reference (optional)<input id="jf-ref" value="${esc(f.ref)}" data-bind="jf.ref" placeholder="OR no., check no."></label>
@@ -57,7 +57,7 @@ function viewJournal() {
   let list = S.entries.slice().sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id, undefined, { numeric: true }));
   if (q) list = list.filter(e => (e.no + ' ' + e.memo + ' ' + e.ref + ' ' + e.project + ' ' + (e.partyId ? partyName(e.partyId) : '') + ' ' + e.lines.map(l => acctLabel(acctById(S, l.acct))).join(' ')).toLowerCase().includes(q));
   const shown = list.slice(0, ui.jLimit);
-  return `<div class="pagehead"><div><h1>Journal</h1><p>Every transaction is recorded here as equal debits and credits. Posted entries are never edited. To correct one, reverse it and post it again.</p></div>
+  return `<div class="pagehead"><div><h1>Journal</h1><p class="help">All entries as debits and credits. To correct one, reverse and repost.</p></div>
     ${ui.jOpen || !can('staff') ? '' : '<button class="btn" data-act="toggleJ">New entry</button>'}</div>
     ${ui.jOpen ? journalForm() : ''}
     <label class="f" for="jsearch">Search<input id="jsearch" type="search" placeholder="Description, account, project or entry number" value="${esc(ui.jSearch)}" data-bind="jSearch"></label>
@@ -67,13 +67,13 @@ function viewJournal() {
 
 function viewAccounts() {
   const t = totalsByAccount(S);
-  return `<div class="pagehead"><div><h1>Accounts</h1><p>The chart of accounts. Open an account to see every line posted to it.</p></div>
+  return `<div class="pagehead"><div><h1>Accounts</h1><p class="help">Chart of accounts. Open one to see its postings.</p></div>
     ${ui.aOpen || !can('admin') ? '' : '<button class="btn" data-act="toggleA">New account</button>'}</div>
     ${ui.aOpen ? `<form class="panel stack" data-form="acct" novalidate><h2>New account</h2><div class="grid2">
       <label class="f" for="af-code">Code<input id="af-code" class="mono" style="text-align:left" value="${esc(ui.af.code)}" data-bind="af.code" placeholder="6950"></label>
       <label class="f" for="af-name">Name<input id="af-name" value="${esc(ui.af.name)}" data-bind="af.name" placeholder="Repairs and maintenance"></label>
       <label class="f" for="af-type">Type<select id="af-type" data-bind="af.type">${TYPES.map(x => `<option value="${x}" ${ui.af.type === x ? 'selected' : ''}>${TYPE_LABEL[x]}</option>`).join('')}</select></label></div>
-      <p class="muted small" style="margin:0">Codes starting with 5 count as cost of sales, 6 as operating expenses and 7 as other expenses on the income statement.</p>
+      <p class="help muted small" style="margin:0">Codes starting 5 are cost of sales, 6 operating expenses, 7 other expenses.</p>
       ${ui.err ? `<div class="err" role="alert">${esc(ui.err)}</div>` : ''}
       <div class="row"><button class="btn" type="submit">Add account</button><button type="button" class="btn ghost" data-act="toggleA">Cancel</button></div></form>` : ''}
     ${TYPES.map(ty => `<section class="panel stack"><h2>${TYPE_LABEL[ty]}</h2><div class="tblbox"><table><thead><tr><th>Code</th><th>Name</th><th class="r">Balance</th></tr></thead><tbody>
@@ -84,7 +84,7 @@ function viewAccounts() {
 function viewLedger() {
   if (!ui.ledgerAcct || !acctById(S, ui.ledgerAcct)) { const c = cashAccounts()[0] || S.accounts[0]; ui.ledgerAcct = c ? c.id : null; }
   const L = ui.ledgerAcct ? ledgerFor(S, ui.ledgerAcct, ui.lFrom, ui.lTo) : null;
-  return `<div class="pagehead"><div><h1>Ledger</h1><p>Every posting to one account, with a running balance.</p></div></div>
+  return `<div class="pagehead"><div><h1>Ledger</h1><p class="help">Postings to one account, with running balance.</p></div></div>
     <div class="grid2"><label class="f" for="l-acct">Account<select id="l-acct" data-bind="ledgerAcct" data-rerender="1">${acctOptions(S.accounts, ui.ledgerAcct)}</select></label>
       <label class="f" for="l-from">From<input id="l-from" type="date" value="${esc(ui.lFrom)}" data-bind="lFrom" data-rerender="1"></label>
       <label class="f" for="l-to">To<input id="l-to" type="date" value="${esc(ui.lTo)}" data-bind="lTo" data-rerender="1"></label></div>
@@ -155,7 +155,7 @@ function renderTable(t) {
 }
 function viewReports() {
   const R = repTables(), range = RANGE_REPORTS.includes(ui.rep.kind);
-  return `<div class="pagehead"><div><h1>Reports</h1><p>${esc(R.title)}</p></div><div class="row"><button class="btn ghost" data-act="csv">Download CSV</button><button class="btn ghost" data-act="pack">Accountant pack (ZIP)</button></div></div>
+  return `<div class="pagehead"><div><h1>Reports</h1><p class="help">${esc(R.title)}</p></div><div class="row"><button class="btn ghost" data-act="csv">Download CSV</button><button class="btn ghost" data-act="pack">Accountant pack (ZIP)</button></div></div>
     <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
       <label class="f" for="r-kind">Report<select id="r-kind" data-bind="rep.kind" data-rerender="1">${REPORTS.map(([g, l]) => `<optgroup label="${g}">${l.map(([id, name]) => `<option value="${id}" ${ui.rep.kind === id ? 'selected' : ''}>${name}</option>`).join('')}</optgroup>`).join('')}</select></label>
       ${range ? `<label class="f" for="r-from">From<input id="r-from" type="date" value="${esc(ui.rep.from)}" data-bind="rep.from" data-rerender="1"></label>` : ''}

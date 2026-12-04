@@ -35,12 +35,12 @@ function statementAccountHTML(st) {
 }
 
 /* ---- Repeat (memorized) transactions ---- */
-function payloadFromDoc(d) { return { party: d.party, tin: d.tin || '', ref: '', project: d.project || '', cc: d.cc || '', vatMode: d.vatMode, vatAdj: d.vatAdj || 'auto', vatPct: d.vatPct == null ? '' : d.vatPct, vatAmt: d.vatAmt || 0, ewtRate: d.ewtRate || 0, wh: d.wh || '', items: d.lines.map(l => ({ itemId: l.itemId, desc: l.desc, qty: l.qty, price: l.price, vat: l.vat, account: l.account })) }; }
+function payloadFromDoc(d) { return { party: d.party, tin: d.tin || '', ref: '', project: d.project || '', cc: d.cc || '', vatMode: d.vatMode, vatAdj: d.vatAdj || 'auto', vatPct: d.vatPct == null ? '' : d.vatPct, vatAmt: d.vatAmt || 0, ewtRate: d.ewtRate || 0, atc: d.atc || '', wh: d.wh || '', items: d.lines.map(l => ({ itemId: l.itemId, desc: l.desc, qty: l.qty, price: l.price, vat: l.vat, account: l.account })) }; }
 function payloadFromEntry(e) { return { memo: e.memo, ref: e.ref || '', project: e.project || '', cc: e.cc || '', lines: e.lines.map(l => ({ acct: l.acct, debit: l.debit, credit: l.credit, cc: l.cc || '' })) }; }
 function repeatForm(srcType, id) {
   const f = ui.rp; if (!f || f.src !== srcType || f.srcId !== id) return '';
   return `<form class="panel stack" data-form="repeat" novalidate style="box-shadow:none"><h3>Repeat this ${f.kind === 'journal' ? 'journal entry' : f.kind === 'invoice' ? 'invoice' : 'bill'}</h3>
-    <p class="muted small" style="margin:0">It is created again on the dates below. Nothing posts by itself: when one is due you will see it on the Overview and on the Recurring page, and you create it with one click.</p>
+    <p class="help muted small" style="margin:0">Nothing posts by itself. When one is due it appears on the Overview and here; create it with one click.</p>
     <div class="grid2"><label class="f" for="rp-name">Name<input id="rp-name" value="${esc(f.name)}" data-bind="rp.name"></label>
     <label class="f" for="rp-every">How often<select id="rp-every" data-bind="rp.every">${Object.entries(RECUR_EVERY).map(([k, v]) => `<option value="${k}" ${f.every === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     <label class="f" for="rp-next">Next one is dated<input id="rp-next" type="date" value="${f.next}" data-bind="rp.next"></label>
@@ -52,7 +52,7 @@ function repeatForm(srcType, id) {
 function viewRecurring() {
   const list = (S.recurring || []).slice().sort((a, b) => (b.active - a.active) || a.next.localeCompare(b.next)), due = recurringDue(S, today);
   const ed = ui.rp && ui.rp.src === 'edit';
-  return `<div class="pagehead"><div><h1>Recurring</h1><p>Rent, retainers and other things that repeat. Make one from any invoice, bill or journal entry with its Repeat button, and create each one when it falls due.</p></div></div>
+  return `<div class="pagehead"><div><h1>Recurring</h1><p class="help">Repeating items like rent. Use Repeat on any invoice, bill or entry.</p></div></div>
   ${due.length ? `<div class="banner"><p><b>${due.length} ${due.length === 1 ? 'repeat is' : 'repeats are'} due.</b> Creating them posts the invoices, bills and entries dated on their schedule.</p>${can('staff') ? `<button class="btn sm" data-act="runDue">Create all due</button>` : ''}</div>` : ''}
   ${ed ? repeatForm('edit', ui.rp.srcId) : ''}
   <section class="panel" style="padding:8px 0"><div class="tblbox"><table style="min-width:640px"><thead><tr><th>Name</th><th>Type</th><th>Repeats</th><th>Next</th><th class="r">Amount</th><th></th></tr></thead><tbody>
@@ -67,7 +67,7 @@ function viewRecurring() {
 function reclassForm(type, id) {
   const f = ui.rc; if (!f || f.type !== type || f.id !== id) return '';
   return `<form class="panel stack" data-form="reclass" novalidate style="box-shadow:none"><h3>Move to another project or cost center</h3>
-    <p class="muted small" style="margin:0">Amounts and accounts do not change, so nothing is reversed. The project and cost center are updated on this record and its related entries, and the change is kept in the audit log. Closed periods cannot be changed.</p>
+    <p class="help muted small" style="margin:0">Amounts and accounts stay the same. Only the project and cost center change, and it is logged. Closed periods cannot be changed.</p>
     <div class="grid2"><label class="f" for="rc-project">Project<input id="rc-project" list="dl-rc-projects" value="${esc(f.project)}" data-bind="rc.project" placeholder="Leave empty for none"></label>${dl('dl-rc-projects', projectNames(S))}
     ${ccSel('rc-cc', 'rc.cc', f.cc)}</div>
     ${ui.err ? `<div class="err" role="alert">${esc(ui.err)}</div>` : ''}
@@ -93,7 +93,7 @@ function viewFind() {
   const sec = (title, rows) => rows.length ? `<section class="panel stack"><h2>${title}</h2>${rows.join('')}</section>` : '';
   const row = (act, attrs, main, sub, right) => `<button class="link" style="text-decoration:none;color:inherit;display:flex;justify-content:space-between;gap:12px;width:100%;padding:6px 0;border-bottom:1px solid var(--rule)" data-act="${act}" ${attrs}><span style="min-width:0"><b>${main}</b><div class="muted small" style="overflow-wrap:anywhere">${sub}</div></span>${right ? `<span class="num">${right}</span>` : ''}</button>`;
   const total = R ? Object.values(R).reduce((n, a) => n + a.length, 0) : 0;
-  return `<div class="pagehead"><div><h1>Find</h1><p>Search invoices, bills, quotations, journal entries, contacts, items and projects in one place.</p></div></div>
+  return `<div class="pagehead"><div><h1>Find</h1><p class="help">Search everything in one place.</p></div></div>
   <label class="f" for="fq">Search<input id="fq" type="search" autofocus placeholder="A name, number, TIN, project or description" value="${esc(ui.fq)}" data-bind="fq" data-rerender="1"></label>
   ${!R ? '<div class="empty">Type at least two letters.</div>' : !total ? '<div class="empty">Nothing found. Try a shorter word.</div>' : `
   ${sec('Invoices and bills', R.docs.map(d => row('findGo', `data-k="doc" data-v="${esc(d.number)}" data-kind="${d.kind}"`, esc(d.number) + ' ' + statusChip(d), esc(d.party) + ' · ' + fmtDate(d.date) + (d.project ? ' · ' + esc(d.project) : ''), num(d.total))))}

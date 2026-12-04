@@ -19,7 +19,7 @@ function trackParseFor(itemId, text, qty) { const it = S.items.find(x => x.id ==
 function whPanel() {
   const f = ui.whf; if (!f) return '';
   return `<section class="panel stack"><h2>Warehouses</h2>
-    <p class="muted small" style="margin:0">Use more than one warehouse if stock sits in different places, such as the showroom and the bodega. Each sale, purchase and adjustment says which warehouse it uses.</p>
+    <p class="help muted small" style="margin:0">Add a warehouse for each place stock is kept. Every sale, purchase and adjustment names one.</p>
     <div class="tblbox"><table style="min-width:460px"><thead><tr><th>Name</th><th class="r">Units held</th><th></th></tr></thead><tbody>
     ${whList(S).map(w => { const held = S.items.reduce((n, i) => n + Math.max(0, whStock(S, i.id, w.id)), 0); return `<tr><td class="acct"><b>${esc(w.name)}</b> ${w.active === false ? '<span class="chip">Not in use</span>' : ''}</td><td class="num">${qtyFmt(held)}</td><td><button class="btn ghost sm" data-act="editWh" data-id="${w.id}">Rename or retire</button></td></tr>`; }).join('')}</tbody></table></div>
     <form class="row" data-form="warehouse" novalidate style="align-items:flex-end"><label class="f" for="wh-name" style="min-width:220px">${f.id ? 'Name' : 'New warehouse'}<input id="wh-name" value="${esc(f.name)}" data-bind="whf.name" placeholder="Pasig showroom"></label>
@@ -30,7 +30,7 @@ function whPanel() {
 function transferForm() {
   const f = ui.trf; const it = S.items.find(x => x.id === f.itemId);
   return `<form class="panel stack" data-form="transfer" novalidate><h2>Move stock between warehouses</h2>
-    <p class="muted small" style="margin:0">Moving stock does not change the books or the cost. It only changes where the stock is.</p>
+    <p class="help muted small" style="margin:0">Moving stock changes its location only, not the books or cost.</p>
     <div class="grid2"><label class="f" for="tr-item">Item<select id="tr-item" data-bind="trf.itemId" data-change="trItem"><option value="">Choose item</option>${S.items.filter(i => stockOf(S, i.id).qty > 0).map(x => `<option value="${x.id}" ${f.itemId === x.id ? 'selected' : ''}>${esc(x.sku + ' · ' + x.name)}</option>`).join('')}</select></label>
       <label class="f" for="tr-date">Date<input id="tr-date" type="date" value="${esc(f.date)}" data-bind="trf.date"></label>
       ${whSel('tr-from', 'trf.from', f.from, { label: 'From', change: 'trItem' })}${whSel('tr-to', 'trf.to', f.to, { label: 'To' })}

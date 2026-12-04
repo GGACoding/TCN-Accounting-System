@@ -24,8 +24,8 @@ function viewAuth() {
 }
 
 const VIEWS = {
-  bank: viewBank, projects: viewProjects, tracker: viewTracker, find: viewFind, recurring: viewRecurring, assets: viewAssets, import: viewImport, accruals: viewAccruals, overview: viewOverview, sales: () => viewDocs('invoice'), purchases: () => viewDocs('bill'), inventory: viewInventory, payroll: viewPayroll,
-  chat: viewChat, mytime: viewMyTime, myslips: viewMySlips, myleave: viewMyLeave, myinfo: viewMyInfo, timerec: viewTimeRec, approvals: viewApprovals, timeset: viewTimeSet, journal: viewJournal, ledger: viewLedger, accounts: viewAccounts, contacts: viewContacts, reports: viewReports, team: viewTeam, setup: viewSetup,
+  bank: viewBank, quotes: () => viewOrders('quote'), jobs: () => viewOrders('jo'), projects: viewProjects, tracker: viewTracker, find: viewFind, recurring: viewRecurring, assets: viewAssets, import: viewImport, accruals: viewAccruals, overview: viewOverview, sales: () => viewDocs('invoice'), purchases: () => viewDocs('bill'), inventory: viewInventory, payroll: viewPayroll,
+  chat: viewChat, petty: viewPetty, mypetty: viewMyPetty, mytime: viewMyTime, myslips: viewMySlips, myleave: viewMyLeave, myinfo: viewMyInfo, timerec: viewTimeRec, approvals: viewApprovals, timeset: viewTimeSet, journal: viewJournal, ledger: viewLedger, accounts: viewAccounts, contacts: viewContacts, reports: viewReports, team: viewTeam, setup: viewSetup,
 };
 
 function computeTabs() {
@@ -35,6 +35,14 @@ function computeTabs() {
   if (ui.area === 'chat') { TABS = NAV_CHAT.flatMap(g => g[1]); return; }
   TABS = isSales() ? TABS_ALL.filter(([k]) => k === 'sales' || k === 'projects') : TABS_ALL.filter(([k]) => ((k !== 'team' && k !== 'import') || can('admin')) && (k !== 'payroll' || canPayroll())); }
 
+/* ---- Help: explanatory text carries class "help" and shows only when the ? button next to the page title is on ---- */
+(function () { try { ui.help = localStorage.getItem('tcn-help') === '1'; } catch (x) { ui.help = false; } })();
+function applyHelp(view) {
+  document.body.classList.toggle('show-help', !!ui.help);
+  const h1 = view.querySelector('h1'); if (!h1 || !view.querySelector('.help') || view.querySelector('.helpbtn')) return;
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'helpbtn'; b.dataset.act = 'toggleHelp'; b.textContent = '?'; b.setAttribute('aria-label', 'Show or hide help for this page'); b.setAttribute('aria-pressed', String(!!ui.help)); b.title = 'Help';
+  h1.appendChild(b);
+}
 function render() {
   const view = document.getElementById('view'), tabs = document.getElementById('tabs'), health = document.getElementById('health'), biz = document.getElementById('bizname');
   const ae = document.activeElement; const keep = ae && ae.id && view.contains(ae) ? { id: ae.id, s: ae.selectionStart, e: ae.selectionEnd } : null;
@@ -57,6 +65,7 @@ function render() {
     view.innerHTML = S ? VIEWS[ui.tab]() : '<div class="empty">Loading…</div>';
     const run = ui.pay.runForm; if (run && ui.tab === 'payroll') updateRunPreview();
   }
+  applyHelp(view);
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.focus(); try { if (keep.s != null) el.setSelectionRange(keep.s, keep.e); } catch (x) { /* not a text input */ } } }
   window.scrollTo(0, sy);
 }
@@ -208,9 +217,14 @@ const ACTIONS = {
   printSlip: b => { const r = PAYR.runs.find(x => x.id === b.dataset.id); const x = r && r.slips.find(s => s.empId === b.dataset.emp); if (x) printHTML(payslipHTML(r, x)); },
   printAll: b => { const r = PAYR.runs.find(x => x.id === b.dataset.id); if (r) printHTML(r.slips.map(x => '<div style="page-break-after:always">' + payslipHTML(r, x) + '</div>').join('')); },
   empPhotoClear: () => { ui.pay.empForm.photo = ''; render(); },
-  newEmp: () => { ui.err = ''; ui.pay.empForm = newEmpForm(); render(); },
-  editEmp: b => { ui.err = ''; ui.pay.empForm = newEmpForm(PAYR.employees.find(x => x.id === b.dataset.id)); render(); window.scrollTo(0, 0); },
-  closeEmp: () => { ui.err = ''; ui.pay.empForm = null; render(); },
+  newEmp: () => { ui.pay.empDel = false; ui.err = ''; ui.pay.empForm = newEmpForm(); render(); },
+  editEmp: b => { ui.pay.empDel = false; ui.err = ''; ui.pay.empForm = newEmpForm(PAYR.employees.find(x => x.id === b.dataset.id)); render(); window.scrollTo(0, 0); },
+  toggleHelp: () => { ui.help = !ui.help; try { localStorage.setItem('tcn-help', ui.help ? '1' : '0'); } catch (x) { /* storage unavailable */ } document.body.classList.toggle('show-help', ui.help); document.querySelectorAll('.helpbtn').forEach(b => b.setAttribute('aria-pressed', String(ui.help))); },
+  empFilter: b => { ui.pay.empFilter = b.dataset.k; render(); },
+  askDelEmp: () => { ui.pay.empDel = true; render(); },
+  noDelEmp: () => { ui.pay.empDel = false; render(); },
+  doDelEmp: async () => { const id = ui.pay.empForm && ui.pay.empForm.id; if (id && await op('payroll.deleteEmployee', { id }, 'Employee deleted')) { ui.pay.empForm = null; ui.pay.empDel = false; render(); } },
+  closeEmp: () => { ui.pay.empDel = false; ui.err = ''; ui.pay.empForm = null; render(); },
   /* team */
   askReset: b => { const id = Number(b.dataset.id); ui.err = ''; ui.reset = ui.reset && ui.reset.id === id ? null : { id, password: '' }; render(); },
   toggleActive: b => { const u = ui.users.find(x => x.id === Number(b.dataset.id)); if (u) userUpdate(u.id, { active: !u.active }, u.active ? 'Deactivated' : 'Reactivated'); },
@@ -232,6 +246,7 @@ const CHANGES = {
   userRole: el => userUpdate(Number(el.dataset.id), { role: el.value }, 'Role changed'),
   userPayroll: el => userUpdate(Number(el.dataset.id), { payroll: el.checked }, el.checked ? 'HR manager access on' : 'HR manager access off'),
   userAcct: el => userUpdate(Number(el.dataset.id), { acct: el.checked }, el.checked ? 'Accounting access on' : 'Accounting access off'),
+  userTeams: el => userUpdate(Number(el.dataset.id), { teams: el.checked }, el.checked ? 'Teams access on' : 'Teams access off'),
   userHr: el => userUpdate(Number(el.dataset.id), { hr: el.checked }, el.checked ? 'HR access on' : 'HR access off'),
   userEmp: el => userUpdate(Number(el.dataset.id), { empId: el.value }, el.value ? 'Employee linked' : 'Employee link removed'),
 };
@@ -272,12 +287,12 @@ const FORMS = {
   settings: async () => { const f = ui.sf; if (await op('updateSettings', { name: f.name, tin: f.tin, address: f.address, currency: f.currency, vatRegistered: f.vatRegistered, vatRate: Number(f.vatRate) }, 'Business details saved')) { ui.sf = null; render(); } },
   password: async () => { try { await api('POST', '/api/password', ui.pw); ui.pw = { current: '', password: '' }; ui.err = ''; render(); toast('Password changed'); } catch (e) { fail(e); } },
   newuser: async () => {
-    const f = ui.uf; try { const j = await api('POST', '/api/users', { name: f.name, username: f.username.trim(), role: f.role, password: f.password, payroll: f.role === 'admin' ? false : !!f.payroll, acct: !!f.acct, hr: !!f.hr, empId: f.empId || '' }); ui.users = j.users; ui.uf = { name: '', username: '', role: 'staff', password: '', payroll: false, acct: true, hr: false, empId: '' }; ui.err = ''; render(); toast('Person added'); loadTeam(); } catch (e) { fail(e); }
+    const f = ui.uf; try { const j = await api('POST', '/api/users', { name: f.name, username: f.username.trim(), role: f.role, password: f.password, payroll: f.role === 'admin' ? false : !!f.payroll, acct: !!f.acct, hr: !!f.hr, teams: !!f.teams, empId: f.empId || '' }); ui.users = j.users; ui.uf = { name: '', username: '', role: 'staff', password: '', payroll: false, acct: true, hr: false, teams: false, empId: '' }; ui.err = ''; render(); toast('Person added'); loadTeam(); } catch (e) { fail(e); }
   },
   reset: async () => { if (ui.reset) userUpdate(ui.reset.id, { password: ui.reset.password }, 'Password reset'); },
   employee: async () => {
     const f = ui.pay.empForm, c = toCents;
-    if (await op('payroll.saveEmployee', { contact: f.contact, id: f.id, name: f.name, no: f.no, position: f.position, rateType: f.rateType, monthly: f.rateType === 'monthly' ? c(f.monthly) : 0, daily: f.rateType === 'daily' ? c(f.daily) : 0, allowance: c(f.allowance), deminimis: c(f.deminimis), tin: f.tin, sssNo: f.sssNo, phicNo: f.phicNo, hdmfNo: f.hdmfNo, hired: f.hired, shift: { start: (f.shStart || '').trim(), end: (f.shEnd || '').trim(), restDays: f.shRest }, leaveDays: f.leaveDays, sss: f.sss, phic: f.phic, hdmf: f.hdmf, mwe: f.mwe, status: f.status, photo: f.photo }, 'Employee saved')) { ui.pay.empForm = null; render(); }
+    if (await op('payroll.saveEmployee', { contact: f.contact, id: f.id, name: f.name, no: f.no, position: f.position, rateType: f.rateType, monthly: f.rateType === 'monthly' ? c(f.monthly) : 0, daily: f.rateType === 'daily' ? c(f.daily) : 0, allowance: c(f.allowance), deminimis: c(f.deminimis), tin: f.tin, sssNo: f.sssNo, phicNo: f.phicNo, hdmfNo: f.hdmfNo, hired: f.hired, shift: { start: (f.shStart || '').trim(), end: (f.shEnd || '').trim(), restDays: f.shRest }, type: f.type, leaveCredits: f.lc, sss: f.sss, phic: f.phic, hdmf: f.hdmf, mwe: f.mwe, status: f.status, photo: f.photo }, 'Employee saved')) { ui.pay.empForm = null; render(); }
   },
   run: async () => {
     const f = ui.pay.runForm, p = runPeriod(f);
@@ -288,7 +303,7 @@ const FORMS = {
 };
 
 ACTIONS.fillSample = b => { const u = (ui.auth.sample || []).find(x => x.username === b.dataset.u); if (u) { ui.au.username = u.username; ui.au.password = u.password; ui.err = ''; render(); } };
-Object.assign(ACTIONS, HR_ACTIONS, ORD_ACTIONS, REP2_ACTIONS, STOCK_ACTIONS, PAY2_ACTIONS, DASH_ACTIONS, GL_ACTIONS, PROJ_ACTIONS, MORE_ACTIONS, ASSET_ACTIONS, IMP_ACTIONS, HIST_ACTIONS, ACR_ACTIONS, TK_ACTIONS, CHAT_ACTIONS); Object.assign(FORMS, CHAT_FORMS); Object.assign(CHANGES, TK_CHANGES, ASSET_CHANGES, IMP_CHANGES, ACR_CHANGES); Object.assign(FORMS, HR_FORMS, REP2_FORMS, STOCK_FORMS, PAY2_FORMS, PROJ_FORMS, TK_FORMS, MORE_FORMS, ASSET_FORMS, ACR_FORMS); Object.assign(CHANGES, STOCK_CHANGES); Object.assign(CHANGES, ORD_CHANGES); Object.assign(FORMS, ORD_FORMS);
+Object.assign(ACTIONS, HR_ACTIONS, ORD_ACTIONS, REP2_ACTIONS, STOCK_ACTIONS, PAY2_ACTIONS, DASH_ACTIONS, GL_ACTIONS, PROJ_ACTIONS, MORE_ACTIONS, ASSET_ACTIONS, IMP_ACTIONS, HIST_ACTIONS, ACR_ACTIONS, TK_ACTIONS, CHAT_ACTIONS, PETTY_ACTIONS); Object.assign(FORMS, CHAT_FORMS, PETTY_FORMS); Object.assign(CHANGES, TK_CHANGES, ASSET_CHANGES, IMP_CHANGES, ACR_CHANGES); Object.assign(FORMS, HR_FORMS, REP2_FORMS, STOCK_FORMS, PAY2_FORMS, PROJ_FORMS, TK_FORMS, MORE_FORMS, ASSET_FORMS, ACR_FORMS); Object.assign(CHANGES, STOCK_CHANGES); Object.assign(CHANGES, ORD_CHANGES); Object.assign(FORMS, ORD_FORMS);
 
 /* ---- Listeners ---- */
 const RERENDER_ON_INPUT = new Set(['dsearch', 'isearch', 'csearch', 'jsearch']);

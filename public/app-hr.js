@@ -4,11 +4,11 @@ ui.hr = { emp: '', per: '', edit: null, mi: null, lf: null, imp: null, ts: null,
 
 const AREA_TABS = { hr: ['timerec', 'approvals', 'payroll', 'timeset'], emp: ['mytime', 'myslips', 'myleave', 'myinfo'], teams: ['tracker'], chat: ['chat'] };
 const areaOf = tab => (AREA_TABS.hr.includes(tab) ? 'hr' : AREA_TABS.emp.includes(tab) ? 'emp' : AREA_TABS.teams.includes(tab) ? 'teams' : AREA_TABS.chat.includes(tab) ? 'chat' : 'acct');
-const areasOf = () => [ME.acct && 'acct', ME.hr && canPayroll() && 'hr', ME.hr && 'emp', ME.acct && 'teams'].filter(Boolean);
-const NAV_TEAMS = [['', [['tracker', 'Project tracker', 'list']]]];
+const areasOf = () => [ME.acct && 'acct', ME.hr && canPayroll() && 'hr', ME.hr && 'emp', ME.teams && 'teams'].filter(Boolean);
+const NAV_TEAMS = [['', [['tracker', 'Project tracker', 'list'], ['projects', 'Projects and jobs', 'flag'], ['quotes', 'Quotations', 'sales'], ['jobs', 'Job orders', 'tool']]]];
 const NAV_CHAT = [['', [['chat', 'Messages', 'chat']]]];
 const NAV_BY_AREA = { acct: () => NAV, hr: () => NAV_HR, emp: () => NAV_EMP, teams: () => NAV_TEAMS, chat: () => NAV_CHAT };
-const NAV_EMP = [['', [['mytime', 'My time', 'clock'], ['myslips', 'My payslips', 'sales'], ['myleave', 'Leave requests', 'flag'], ['myinfo', 'My information', 'people']]]];
+const NAV_EMP = [['', [['mytime', 'My time', 'clock'], ['myslips', 'My payslips', 'sales'], ['myleave', 'Leave requests', 'flag'], ['mypetty', 'Petty cash', 'wallet'], ['myinfo', 'My information', 'people']]]];
 const NAV_HR = [['', [['timerec', 'Time records', 'list'], ['approvals', 'Approvals', 'check'], ['payroll', 'Payroll', 'people'], ['timeset', 'Time settings', 'gear']]]];
 const TK_CHIP = { present: ['good', 'Present'], absent: ['bad', 'Absent'], 'rest day': ['', 'Rest day'], holiday: ['acc', 'Holiday'], leave: ['acc', 'Paid leave'], 'unpaid leave': ['warn', 'Unpaid leave'], incomplete: ['warn', 'No time out'], future: ['', ''] };
 
@@ -91,7 +91,7 @@ function viewGateway() {
 
 /* ---- My time ---- */
 function empPage(title, sub, build) {
-  const head = t => `<div class="pagehead"><div><h1>${title}</h1><p>${t}</p></div></div>`;
+  const head = (t, h) => `<div class="pagehead"><div><h1>${title}</h1><p${h ? ' class="help"' : ''}>${t}</p></div></div>`;
   if (!ME.empId) return head('Your login is not linked to an employee record yet, so there is nothing to show here. Ask HR or an administrator to link it on the Team page.');
   if (!HRME) { loadHrMe().then(render); return head('Loading…'); }
   if (!HRME.linked) return head(esc(HRME.error || 'Your login is not linked to an employee record yet. Ask HR to link it.'));
@@ -99,10 +99,10 @@ function empPage(title, sub, build) {
   const sum = dtrSummary(P, e.id, per.from, per.to, now.date), t = sum.totals, rows = sum.rows.filter(r => r.status !== 'future').reverse();
   const canIn = !(rec && rec.in), canOut = !!(rec && rec.in && !rec.out);
   const lreq = (P.lreq || []).slice().reverse(), b = h.balance, lf = ui.hr.lf;
-  return head(sub) + build({ h, P, e, now, rec, per, sum, t, rows, canIn, canOut, lreq, b, lf });
+  return head(sub, true) + build({ h, P, e, now, rec, per, sum, t, rows, canIn, canOut, lreq, b, lf });
 }
 function viewMyTime() {
-  return empPage('My time', 'Time in when you start and time out when you finish. The time comes from the company clock, not your device.', ({ h, P, e, now, rec, per, sum, t, rows, canIn, canOut }) => `
+  return empPage('My time', 'Time in when you start, time out when you finish. Uses the company clock, not your device.', ({ h, P, e, now, rec, per, sum, t, rows, canIn, canOut }) => `
     <section class="panel stack"><div class="clockbox"><div><div class="muted small">${esc(dayLabel(now.date))} · company time</div><div class="bigtime">${esc(now.time)}</div>
       <div class="small">${rec && rec.in ? 'Timed in <b>' + esc(rec.in) + '</b>' : 'Not timed in yet'}${rec && rec.out ? ' · timed out <b>' + esc(rec.out) + '</b>' : ''}</div>
       <div class="muted small">Your schedule: ${esc(h.shift.start)} to ${esc(h.shift.end)}, rest day ${h.shift.restDays.map(d => DAY_NAMES[d]).join(' and ')}</div></div>
@@ -115,7 +115,7 @@ function viewMyTime() {
 }
 const MI_FIELDS = ['mobile', 'email', 'address', 'birthdate', 'emName', 'emPhone', 'emRel'];
 function viewMyInfo() {
-  return empPage('My information', 'Keep your contact details and photo up to date. HR sees what you save here.', ({ e }) => {
+  return empPage('My information', 'Your contact details and photo. HR sees what you save.', ({ e }) => {
     const c = e.contact || {}; if (!ui.hr.mi) ui.hr.mi = Object.assign({ photo: undefined }, ...MI_FIELDS.map(k => ({ [k]: c[k] || '' })));
     const f = ui.hr.mi, shown = f.photo ? `<img class="avatar big" alt="New photo" src="${esc(f.photo)}">` : e.photoV && f.photo !== '' ? `<img class="avatar big" alt="Current photo" src="/api/pic/pe-${esc(e.id)}?v=${Number(e.photoV)}">` : `<span class="avatar big ph" aria-hidden="true">${esc((e.name || '?').trim().slice(0, 1).toUpperCase())}</span>`;
     const has = f.photo || (e.photoV && f.photo !== ''), ro = (l, v) => `<div style="display:flex;flex-direction:column;gap:2px"><span class="muted small">${l}</span><b>${v ? esc(v) : '<span class="muted">Not set</span>'}</b></div>`;
@@ -138,7 +138,7 @@ function viewMyInfo() {
 const DOC_KINDS = { training: 'Training certificate', bir2316: 'BIR 2316', other: 'Other file' };
 function myFilesPanel(e) {
   if (!ui.hr.mf) ui.hr.mf = { kind: 'training' }; const docs = e.docs || [], sz = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
-  return `<section class="panel stack"><h2>My files</h2><p class="muted small" style="margin:0">Keep your training certificates, BIR 2316 and other files here. Only you and HR can open them. PDF, pictures, Word, Excel, CSV or text, up to 3 MB each.</p>
+  return `<section class="panel stack"><h2>My files</h2><p class="help muted small" style="margin:0">Training certificates, BIR 2316 and other files. Only you and HR can open them. Up to 3 MB each.</p>
     ${docs.length ? `<div class="tblbox"><table style="min-width:460px"><thead><tr><th>File</th><th>Type</th><th>Added</th><th></th></tr></thead><tbody>${docs.map(d => `<tr><td style="overflow-wrap:anywhere"><a href="/api/empfile/${esc(d.id)}" download="${esc(d.name)}">${esc(d.name)}</a><div class="small muted">${sz(d.size)}</div></td><td>${esc(DOC_KINDS[d.kind] || 'Other file')}</td><td>${d.at ? fmtDate(d.at) : ''}</td><td><button type="button" class="btn ghost sm" data-act="mfDelete" data-id="${esc(d.id)}" aria-label="Delete ${esc(d.name)}">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No files yet.</p>'}
     ${ui.err && ui.errWhere === 'mf' ? `<div class="err" role="alert">${esc(ui.err)}</div>` : ''}
     <div class="row" style="align-items:flex-end"><label class="f" for="mf-kind" style="min-width:200px">What is it?<select id="mf-kind" data-bind="hr.mf.kind">${Object.entries(DOC_KINDS).map(([k, l]) => `<option value="${k}" ${ui.hr.mf.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -154,12 +154,13 @@ function uploadMyFile(el) {
   rd.onerror = () => { ui.err = 'The file could not be read.'; render(); }; rd.readAsDataURL(file);
 }
 function viewMySlips() {
-  return empPage('My payslips', 'Every payroll run that HR has posted for you. Open one to view and print it.', ({ h }) => `
+  return empPage('My payslips', 'Payslips from posted payroll runs.', ({ h }) => `
     <section class="panel stack"><h2>Payslips</h2>${(h.slips || []).length ? `<div class="tblbox"><table style="min-width:420px"><thead><tr><th>Period</th><th>Pay date</th><th class="r">Net pay</th><th></th></tr></thead><tbody>${h.slips.map(r => `<tr><td>${esc(r.label)}<div class="small muted">${fmtDate(r.from)} to ${fmtDate(r.to)}</div></td><td>${fmtDate(r.payDate)}</td><td class="num">${num(r.slips[0].net)}</td><td><button class="btn ghost" data-act="mySlip" data-id="${esc(r.id)}">View and print</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Your payslips appear here after HR posts each payroll run.</p>'}</section>`);
 }
 function viewMyLeave() {
-  return empPage('Leave requests', 'Ask for leave and follow the answer from HR.', ({ b, lf, lreq }) => `
+  return empPage('Leave requests', 'Request leave and see the answer from HR.', ({ b, lf, lreq }) => `
     <section class="panel stack"><h2>Leave</h2><div class="totals"><span>Paid leave left this year <b>${b.left}</b> of ${b.credit} days</span><span>Used <b>${b.paid}</b></span>${b.unpaid ? `<span>Without pay <b>${b.unpaid}</b></span>` : ''}</div>
+      ${b.byType ? `<div class="tblbox"><table style="min-width:360px"><thead><tr><th>Leave type</th><th class="r">Allowed</th><th class="r">Used</th><th class="r">Left</th></tr></thead><tbody>${b.byType.map(x => `<tr><td>${esc(LEAVE_TYPES[x.type])}</td><td class="num">${x.credit === null ? '<span class="muted">shared</span>' : x.credit}</td><td class="num">${x.used}</td><td class="num">${x.left === null ? '<span class="muted">n/a</span>' : '<b>' + x.left + '</b>'}</td></tr>`).join('')}${b.unpaid ? `<tr><td>${esc(LEAVE_TYPES.unpaid)}</td><td class="num muted">n/a</td><td class="num">${b.unpaid}</td><td class="num muted">n/a</td></tr>` : ''}</tbody></table></div>` : ''}
       ${lf ? `<form class="stack" data-form="hrleave" novalidate><div class="grid2"><label class="f" for="lv-d">First day of leave<input id="lv-d" type="date" value="${esc(lf.date)}" data-bind="hr.lf.date"></label>
         <label class="f" for="lv-n">Number of days<input id="lv-n" class="mono" inputmode="decimal" value="${esc(lf.days)}" data-bind="hr.lf.days" placeholder="1 or 0.5"></label>
         <label class="f" for="lv-t">Type<select id="lv-t" data-bind="hr.lf.type">${Object.entries(LEAVE_TYPES).map(([k, l]) => `<option value="${k}" ${lf.type === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -186,7 +187,7 @@ function viewTimeRec() {
   const { list, cur } = hrPeriodSel(), emp = PAYR.employees.find(e => e.id === ui.hr.emp);
   const sel = `<div class="row"><label class="f" for="hr-per" style="max-width:300px">Cutoff<select id="hr-per" data-bind="hr.per" data-rerender="1">${list.map(c => `<option value="${c.from}" ${c.from === cur.from ? 'selected' : ''}>${cutoffLabel(c)}</option>`).join('')}</select></label>
     ${emp ? '<button class="btn ghost" data-act="hrAll">All employees</button>' : ''}</div>`;
-  const head = `<div class="pagehead"><div><h1>Time records</h1><p>Daily time in and out for every employee. Fix mistakes here before running payroll.</p></div></div>`;
+  const head = `<div class="pagehead"><div><h1>Time records</h1><p class="help">Daily time in and out. Fix mistakes before payroll.</p></div></div>`;
   if (emp) return head + sel + empDetailHTML(emp, cur);
   const ov = cutoffOverview(PAYR, cur.from, cur.to, today), issues = ov.reduce((n, r) => n + r.issues, 0);
   return head + sel + `${issues ? `<div class="chip warn" style="align-self:flex-start">${issues} item(s) to clear before payroll: days without a time out and overtime waiting for approval.</div>` : ''}
@@ -194,7 +195,7 @@ function viewTimeRec() {
     ${ov.map(r => { const t = r.totals; return `<tr><td class="acct"><b>${esc(r.emp.name)}</b><div class="small muted">${esc(r.emp.no)} · ${esc(r.emp.position || '')}</div></td><td class="num">${t.present}</td><td class="num">${t.absent}</td><td class="num">${t.lateMin + t.utMin}</td><td class="num">${r.inputs.otHours}</td><td class="num">${t.paidLeave} / ${t.unpaidLeave}</td>
       <td>${t.incomplete.length ? `<span class="chip warn">${t.incomplete.length} no time out</span> ` : ''}${t.pendingOt.length ? `<span class="chip warn">${t.pendingOt.length} overtime waiting</span>` : ''}${r.issues ? '' : '<span class="chip good">Clear</span>'}</td><td><button class="btn ghost sm" data-act="hrOpen" data-id="${r.emp.id}">Open</button></td></tr>`; }).join('') || '<tr><td colspan="8" class="empty">No employees yet. Add them under Payroll.</td></tr>'}</tbody></table></div>
     <div class="row"><button class="btn ghost" data-act="hrCsv">Download this summary (CSV)</button></div>
-    <section class="panel stack"><h2>Import time records</h2><p class="muted small" style="margin:0">From a biometric clock or Excel. Save as CSV with the columns <b>Employee no., Date, Time in, Time out</b>. Times look like 08:55 or 18:05. If anything is wrong, nothing is imported.</p>
+    <section class="panel stack"><h2>Import time records</h2><p class="help muted small" style="margin:0">CSV with columns <b>Employee no., Date, Time in, Time out</b>, times like 08:55. If any row is wrong, nothing is imported.</p>
       <div class="row"><label class="btn ghost" for="hr-file" style="cursor:pointer">Choose CSV file</label><input id="hr-file" type="file" accept=".csv,text/csv,text/plain" hidden></div>${ui.hr.imp ? `<div class="small">${esc(ui.hr.imp.name)}: ${ui.hr.imp.rows.length} row(s) <button class="btn sm" data-act="hrImportGo">Import</button> <button class="btn ghost sm" data-act="hrImportNo">Cancel</button></div>` : ''}</section>`;
 }
 function empDetailHTML(emp, cur) {
@@ -217,7 +218,7 @@ function viewApprovals() {
   const nm = id => (PAYR.employees.find(e => e.id === id) || { name: '(removed)' }).name;
   const ot = (PAYR.dtr || []).filter(r => r.otStatus === 'pending').sort((a, b) => a.date.localeCompare(b.date)), lv = (PAYR.lreq || []).filter(q => q.status === 'pending');
   const done = (PAYR.lreq || []).filter(q => q.status !== 'pending').slice(-8).reverse(), bal = id => { const b = leaveBalances(PAYR, String(today).slice(0, 4)).find(x => x.emp.id === id); return b ? b.left : 0; };
-  return `<div class="pagehead"><div><h1>Approvals</h1><p>Overtime and leave that employees are waiting on. Only approved overtime is paid.</p></div></div>
+  return `<div class="pagehead"><div><h1>Approvals</h1><p class="help">Pending overtime and leave. Only approved overtime is paid.</p></div></div>
     <section class="panel stack"><h2>Overtime waiting (${ot.length})</h2>${ot.length ? `<div class="tblbox"><table style="min-width:640px"><thead><tr><th>Employee</th><th>Day</th><th>In / out</th><th class="r">Worked beyond</th><th>Approve (min)</th><th></th></tr></thead><tbody>
       ${ot.map(r => `<tr><td class="acct"><b>${esc(nm(r.emp))}</b></td><td>${esc(dayLabel(r.date))}</td><td class="mono">${esc(r.in)} to ${esc(r.out)}</td><td class="num">${r.otReq} min</td><td><input id="otm-${r.id}" class="mono" inputmode="numeric" value="${r.otReq}" aria-label="Minutes to approve" style="width:90px"></td>
       <td style="white-space:nowrap"><button class="btn sm" data-act="hrOtYes" data-id="${r.id}">Approve</button> <button class="btn ghost sm" data-act="hrOtNo" data-id="${r.id}">Decline</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Nothing waiting.</p>'}</section>
@@ -232,7 +233,7 @@ function viewTimeSet() {
   if (!PAYR) { refreshPayroll().then(render); return '<div class="empty">Loading…</div>'; }
   if (!ui.hr.ts) { const s = Object.assign({}, SHIFT_DEFAULTS, PAYR.settings.shift || {}); ui.hr.ts = { start: s.start, end: s.end, breakMin: String(s.breakMin), graceMin: String(s.graceMin), otMin: String(s.otMin), tz: s.tz, loc: (PAYR.settings.clock || {}).loc || 'off', photo: (PAYR.settings.clock || {}).photo || 'off', lat: String((PAYR.settings.clock || {}).lat === undefined ? '' : (PAYR.settings.clock || {}).lat), lng: String((PAYR.settings.clock || {}).lng === undefined ? '' : (PAYR.settings.clock || {}).lng), radius: String((PAYR.settings.clock || {}).radius || 0), rest: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [d, s.restDays.includes(d)])) }; }
   const f = ui.hr.ts;
-  return `<div class="pagehead"><div><h1>Time settings</h1><p>The company working day. Individual employees can have their own hours on the Payroll employee form.</p></div></div>
+  return `<div class="pagehead"><div><h1>Time settings</h1><p class="help">Company working hours. Set individual hours on the employee form.</p></div></div>
     <form class="panel stack" data-form="timeset" novalidate><div class="grid2">
       <label class="f" for="ts-s">Day starts<input id="ts-s" class="mono" value="${esc(f.start)}" data-bind="hr.ts.start" placeholder="09:00"></label>
       <label class="f" for="ts-e">Day ends<input id="ts-e" class="mono" value="${esc(f.end)}" data-bind="hr.ts.end" placeholder="18:00"></label>
@@ -243,7 +244,7 @@ function viewTimeSet() {
       <fieldset class="stack" style="border:0;padding:0;margin:0"><legend class="small muted">Rest days</legend><div class="row">${[1, 2, 3, 4, 5, 6, 0].map(d => `<label class="chk" for="ts-d${d}"><input id="ts-d${d}" type="checkbox" ${f.rest[d] ? 'checked' : ''} data-bind="hr.ts.rest.${d}">${DAY_NAMES[d]}</label>`).join('')}</div></fieldset>
       <div class="small muted">Late is counted from the start of the day once the person is past the grace period. Undertime is time out before the end of the day. Overtime is time after the end of the day, or beyond 8 hours worked on a rest day or holiday, and is paid only after HR approves it. Day shifts only: a shift that crosses midnight is not supported.</div>
       <h2 style="margin:8px 0 0">Location and face check</h2>
-      <p class="muted small" style="margin:0">Applies when employees time in or out. Location and camera work only on a secure (https) address, and each person is asked for permission by their browser. Photos and locations are visible to HR only. Tell employees what is collected and why before turning this on.</p>
+      <p class="help muted small" style="margin:0">Needs a secure (https) address, and each person must allow it in their browser. Only HR sees photos and locations. Tell employees what is collected before turning this on.</p>
       <div class="grid2"><label class="f" for="ts-loc">Location<select id="ts-loc" data-bind="hr.ts.loc">${[['off', 'Off'], ['optional', 'Ask, but allow without'], ['required', 'Required']].map(o => `<option value="${o[0]}" ${f.loc === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></label>
       <label class="f" for="ts-ph">Photo of the face<select id="ts-ph" data-bind="hr.ts.photo">${[['off', 'Off'], ['optional', 'Ask, but allow without'], ['required', 'Required']].map(o => `<option value="${o[0]}" ${f.photo === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></label>
       <label class="f" for="ts-lat">Work site latitude (optional)<input id="ts-lat" class="mono" inputmode="decimal" value="${esc(f.lat)}" data-bind="hr.ts.lat" placeholder="14.599500"></label>

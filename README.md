@@ -135,3 +135,30 @@ The system can be installed like an app, with no app store. It needs the secure 
 
 It then opens full screen with the TCN icon. Data stays on the server; if the phone has no connection the app shows a "Can't reach the server" page and nothing is stored on the phone. Updates reach everyone the next time they open the app. Push notifications for new messages when the app is closed are not included.
 
+## Giving someone Teams only
+
+On **Team**, the **Add a person** form has **Can use Teams**. Untick **Can use Accounting** and tick Teams to make a login that sees the Teams tile and Messages, with no ledger, bills, payments, stock values, payroll or reports. For an existing person, use the **Teams** box in their Access column. People who have Accounting always have Teams, so their box is ticked and locked.
+
+A Teams-only login can: add, move and delete tasks (and be chosen as a task owner); create and edit **projects**; create and edit **quotations** and **job orders** (including turning a quotation into a job order, marking quotations accepted or declined, and marking job orders completed or cancelled). These are the same records Accounting uses, so Accounting sees them straight away and converts job orders and quotations into invoices. Teams-only logins cannot create invoices, sales or purchase orders, convert anything into an invoice, or see supplier details and costs.
+
+
+### BIR Form 2307 print (v2.6.3)
+The printed certificate follows the BIR Form 2307 (January 2018 ENCS) layout on one page: period, payee and payor with TIN and zip boxes, income payments by rate and ATC for each month of the quarter, and the signature and Conforme blocks. Enter the ATC code on each bill that has tax withheld (the ATC field appears under Tax withheld from supplier); bills without one print a blank ATC cell. The BIR's alphanumeric tax code schedule page is not reproduced.
+
+### Help text (v2.6.1)
+Explanations are hidden by default. Click the **?** next to a page title to show or hide them; the choice is remembered in that browser.
+
+### Employee records (v2.6)
+- **Link yourself:** on the Team page every login, admins included, has an Employee record picker. Link yours to use Employee time clock, payslips and leave.
+- **Employment type:** Full-time, Part-time, Probationary, Contractual, Project-based, Casual/seasonal, Contractor/freelancer. Filter chips on Payroll > Employees; the import file accepts an optional "Employment type" column. The type is a label and does not change payroll computations.
+- **Delete an employee:** Edit employee > Delete employee. Only works when they have no pay runs, time records, leave or loans (otherwise set them Inactive). Their photo and files are removed and their login is unlinked.
+- **Leave by type:** each employee gets allowed days for vacation, sick, service incentive and other paid leave. Employees see allowed, used and left per type under Employee > Leave requests. Older records keep one shared pool until you save them.
+
+
+## Petty cash (v2.8)
+
+- **Fund.** Petty cash is account 1010 (Petty Cash Fund). Accounting opens **Accounting > Petty cash** and uses *Replenish fund* to move money in from a cash or bank account. Do this first; claims cannot be approved if the fund is short.
+- **Employees** open **Employee > Petty cash**, fill in the date, store, amount, what it was for and the expense type, tick *with VAT* if the receipt shows it, and attach a photo or PDF of the receipt (up to 3 MB; large photos are shrunk automatically). They can withdraw a claim while it is still waiting. The login must be linked to an employee record.
+- **Accounting** sees the waiting claims on the same page, opens the receipt, then **Approve** (choose the expense account, date and project; input VAT is split out if ticked) or **Reject** (a reason is required). Approving posts Dr expense (and Input VAT) / Cr Petty Cash Fund. Rejected claims post nothing.
+- Receipts are stored with the data and included in backups. An employee with petty cash claims cannot be deleted.
+- There is no badge yet for waiting claims; the count shows on the Petty cash page.

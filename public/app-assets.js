@@ -41,7 +41,7 @@ function disposeForm() {
   const f = ui.afd, a = S.assets.find(x => x.id === f.id); if (!a) return '';
   const valid = validDate(f.date) && f.date >= a.date, accum = valid ? projectedAccum(a, f.date) : assetAccum(a), nbv = a.cost - accum, pr = toCents(f.proceeds || 0), gl = pr - nbv;
   return `<form class="panel stack" data-form="dispose" novalidate><h2>Sell or dispose of ${esc(a.name)} <span class="muted small">${esc(a.tag)}</span></h2>
-    <p class="muted small" style="margin:0">Depreciation up to the month before the disposal date is posted for you. The entry removes the cost and accumulated depreciation and records the gain or loss. Enter proceeds without VAT. If the sale carries output VAT, record it as a sales invoice instead.</p>
+    <p class="help muted small" style="margin:0">Depreciation is posted up to the month before disposal, then the gain or loss is recorded. Enter proceeds without VAT; if the sale has output VAT, use a sales invoice instead.</p>
     <div class="grid2"><label class="f" for="ad-date">Date<input id="ad-date" type="date" value="${f.date}" data-bind="afd.date" data-rerender="1"></label>
     <label class="f" for="ad-pr">Amount received (0 if scrapped)<input id="ad-pr" class="mono" inputmode="decimal" value="${esc(f.proceeds)}" data-bind="afd.proceeds" data-rerender="1"></label>
     ${pr > 0 ? `<label class="f" for="ad-acct">Deposited to<select id="ad-acct" data-bind="afd.account">${acctOptions(cashAccounts(), f.account)}</select></label>` : ''}</div>
@@ -55,7 +55,7 @@ function viewAssets() {
   const monthly = R.rows.filter(r => r.asset.status === 'active' && !r.fully).reduce((n, r) => n + r.monthly, 0);
   const lastPosted = S.assets.flatMap(a => (a.posted || []).filter(p => p.entryId).map(p => p.ym)).sort().pop();
   const diffs = R.recon.filter(x => x.register !== x.ledger), accDiff = R.accumRegister !== R.accumLedger;
-  return `<div class="pagehead"><div><h1>Fixed assets</h1><p>Equipment, vehicles and furniture you keep for years. Each one loses value a little every month, and that depreciation is posted to the books at month end.</p></div>
+  return `<div class="pagehead"><div><h1>Fixed assets</h1><p class="help">Equipment, vehicles and furniture. Depreciation posts every month end.</p></div>
     <div class="row">${can('staff') ? '<button class="btn" data-act="newAsset">Add asset</button>' : ''}<button class="btn ghost" data-act="assetCsv">Download CSV</button></div></div>
   ${pend.length ? `<div class="banner"><p><b>Depreciation is ready to post</b> for ${pend.length} ${pend.length === 1 ? 'month' : 'months'}, through ${ymLabel(pend[pend.length - 1].ym)}: ${money(pendTotal)}.</p>${can('admin') ? `<button class="btn sm" data-act="runDep" data-ym="${pend[pend.length - 1].ym}">Post depreciation</button>` : '<span class="muted small">An administrator posts it.</span>'}</div>` : ''}
   ${ui.af ? assetForm() : ''}${ui.afd ? disposeForm() : ''}
@@ -73,7 +73,7 @@ function viewAssets() {
       <td>${a.status === 'active' ? `<div class="row" style="flex-wrap:nowrap">${can('staff') ? `<button class="btn ghost sm" data-act="editAsset" data-id="${a.id}">Edit</button>` : ''}${can('admin') ? `<button class="btn ghost sm" data-act="askDispose" data-id="${a.id}">Sell or dispose</button>${!a.acqEntryId && !(a.posted || []).some(p => p.entryId) ? `<button class="btn ghost sm" data-act="delAsset" data-id="${a.id}">Remove</button>` : ''}` : ''}</div>` : ''}</td></tr>`; }).join('') || `<tr><td colspan="7"><div class="empty">${ui.assetView === 'disposed' ? 'Nothing disposed yet.' : 'No fixed assets yet. Add one when you buy equipment, a vehicle or furniture.'}</div></td></tr>`}
   </tbody></table></div></section>
   ${diffs.length || accDiff ? `<div class="note">The register and the ledger differ${diffs.map(x => ' · ' + esc(x.name) + ': register ' + num(x.register) + ' vs ledger ' + num(x.ledger)).join('')}${accDiff ? ' · Accumulated depreciation: register ' + num(R.accumRegister) + ' vs ledger ' + num(R.accumLedger) : ''}. This is expected when older assets are already in your opening balances, but check it with your accountant.</div>` : S.assets.length ? '<div class="small muted">The register agrees with the ledger.</div>' : ''}
-  <p class="muted small">Depreciation is straight-line from the month the asset is put into use, a full month at a time, posted at month end. The starter useful lives (5 years for furniture, equipment and vehicles, 3 years for tools) are suggestions only, so set them with your accountant, who also decides how this matches your income tax depreciation.</p>`;
+  <p class="help muted small">Straight-line, by full month from when the asset is put to use. The starter useful lives are suggestions; confirm them with your accountant.</p>`;
 }
 const ASSET_ACTIONS = {
   newAsset: () => { go('assets'); ui.af = newAF(); ui.afd = null; ui.err = ''; render(); window.scrollTo(0, 0); },

@@ -5,7 +5,11 @@ let S = null, PAYR = null, ME = null, REV = 0;
 const RANK = { viewer: 0, sales: 0, staff: 1, admin: 2 };
 const ROLE_LABEL = { viewer: 'Viewer', sales: 'Sales', staff: 'Staff', admin: 'Admin' };
 const isSales = () => !!ME && ME.role === 'sales';
-const canQuote = () => isSales() || can('staff');
+/* "Lite" logins use the cut-down books: Sales, or Teams-only (no Accounting). They work with quotations, job orders and projects. */
+const isLite = () => !!ME && (ME.role === 'sales' || (!!ME.teams && !ME.acct && ME.role !== 'admin'));
+const canQuote = () => isLite() || can('staff');
+const canJob = () => (!!ME && ME.role !== 'sales' && isLite()) || can('staff');
+function goSales(sub) { if (ui.area === 'teams') go(sub === 'jorders' ? 'jobs' : 'quotes'); else { go('sales'); ui.sub.sales = sub; } }
 const can = lvl => !!ME && RANK[ME.role] >= RANK[lvl];
 const canPayroll = () => !!ME && !!ME.payroll;
 
@@ -35,6 +39,7 @@ const ICONS = {
 };
 Object.assign(ICONS, {
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+  wallet: '<path d="M3 7h16a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V7zm0 0V6a2 2 0 012-2h11M16 14h2"/>',
   bank: '<path d="M3 10l9-6 9 6"/><path d="M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/>',
   upload: '<path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v4h16v-4"/>',
   tree: '<circle cx="12" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="19" r="2.2"/><path d="M12 7.2V12M12 12H6v4.8M12 12h6v4.8"/>',
@@ -55,7 +60,7 @@ const NAV = [
   ['Buy', [['purchases', 'Purchases', 'buy']]],
   ['Projects', [['projects', 'Projects and jobs', 'flag']]],
   ['Stock and assets', [['inventory', 'Inventory', 'box'], ['assets', 'Fixed assets', 'tool']]],
-  ['Accounting', [['journal', 'Journal', 'book'], ['recurring', 'Recurring', 'repeat'], ['accruals', 'Accruals', 'clock'], ['ledger', 'Ledger', 'list'], ['bank', 'Bank reconciliation', 'bank'], ['accounts', 'Chart of accounts', 'tree'], ['reports', 'Reports', 'chart']]],
+  ['Accounting', [['journal', 'Journal', 'book'], ['recurring', 'Recurring', 'repeat'], ['accruals', 'Accruals', 'clock'], ['petty', 'Petty cash', 'wallet'], ['ledger', 'Ledger', 'list'], ['bank', 'Bank reconciliation', 'bank'], ['accounts', 'Chart of accounts', 'tree'], ['reports', 'Reports', 'chart']]],
   ['Administration', [['team', 'Team', 'shield'], ['import', 'Import data', 'upload'], ['setup', 'Setup', 'gear']]],
 ];
 const TABS_ALL = NAV.flatMap(g => g[1]);
@@ -72,7 +77,7 @@ const ui = {
   sub: { sales: 'invoices', purchases: 'bills' }, conv: null, rcv: null, cf: null, drf: null, lcf: null, bank: { acct: '', date: today, balance: '', keys: {}, note: '' },
   pay: { sub: 'runs', runForm: null, viewRun: null, payForm: null, empForm: null, remFrom: yearStart, remTo: today },
   auth: { setupNeeded: false }, au: { business: '', name: '', username: '', password: '', example: false, setupCode: '' },
-  pw: { current: '', password: '' }, users: [], audit: [], uf: { name: '', username: '', role: 'staff', password: '', payroll: false, acct: true, hr: false, empId: '' }, area: null, reset: null,
+  pw: { current: '', password: '' }, users: [], audit: [], uf: { name: '', username: '', role: 'staff', password: '', payroll: false, acct: true, hr: false, teams: false, empId: '' }, area: null, reset: null,
 };
 
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }

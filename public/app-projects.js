@@ -14,7 +14,7 @@ const pct = (a, b) => b ? Math.round(a * 1000 / b) / 10 + '%' : '—';
 function ccPanel() {
   if (!ui.ccf) ui.ccf = { id: '', name: '', active: true }; const f = ui.ccf;
   return `<section class="panel stack"><h2>Cost centers</h2>
-    <p class="muted small" style="margin:0">A cost center says which part of the business an entry belongs to, for example Sales, Installation, Warehouse or Administration. Pick one on invoices, bills, journal entries, down payments, stock changes and payroll runs, then see profit for each one under Reports. Projects are tracked separately in the Projects tab.</p>
+    <p class="help muted small" style="margin:0">A cost center is the part of the business an entry belongs to, like Sales or Installation. Tag it on entries, then see profit per cost center in Reports. Projects are separate.</p>
     <div class="tblbox"><table style="min-width:420px"><thead><tr><th>Name</th><th></th></tr></thead><tbody>
     ${(S.costCenters || []).map(c => `<tr><td class="acct"><b>${esc(c.name)}</b> ${c.active === false ? '<span class="chip">Not in use</span>' : ''}</td><td><button class="btn ghost sm" data-act="editCc" data-id="${c.id}">Rename or retire</button></td></tr>`).join('') || '<tr><td colspan="2" class="empty">No cost centers yet.</td></tr>'}</tbody></table></div>
     <form class="row" data-form="costcenter" novalidate style="align-items:flex-end"><label class="f" for="cc-name" style="min-width:220px">${f.id ? 'Name' : 'New cost center'}<input id="cc-name" value="${esc(f.name)}" data-bind="ccf.name" placeholder="Installation"></label>
@@ -43,30 +43,32 @@ function salesProjList() {
   const q = ui.pq.trim().toLowerCase(); let list = (S.projects || []).slice();
   if (ui.pstat === 'live') list = list.filter(p => ['active', 'hold'].includes(p.status)); else if (ui.pstat !== 'all') list = list.filter(p => p.status === ui.pstat);
   if (q) list = list.filter(p => (p.name + ' ' + (p.customer || '')).toLowerCase().includes(q));
-  const quotes = p => S.orders.filter(o => o.kind === 'quote' && o.project === p.name && o.status !== 'declined');
-  return `<div class="pagehead"><div><h1>Projects</h1><p>Your jobs and their quotations.</p></div></div>
+  const quotes = p => S.orders.filter(o => (o.kind === 'quote' || o.kind === 'jo') && o.project === p.name && o.status !== 'declined');
+  return `<div class="pagehead"><div><h1>Projects</h1><p class="help">Jobs and their quotations.</p></div></div>
     ${!ui.prf ? '<div class="row"><button class="btn" data-act="newProj">New project</button></div>' : ''}${ui.prf ? projForm() : ''}
     <div class="row"><input id="pq" type="search" aria-label="Search projects" placeholder="Search projects or customers" value="${esc(ui.pq)}" data-bind="pq" data-rerender="1" style="max-width:320px">
       <label class="f" for="pstat" style="max-width:200px"><select id="pstat" aria-label="Show" data-bind="pstat" data-rerender="1"><option value="live" ${ui.pstat === 'live' ? 'selected' : ''}>In progress and on hold</option><option value="all" ${ui.pstat === 'all' ? 'selected' : ''}>All projects</option>${Object.entries(PROJECT_STATUS).map(([k, l]) => `<option value="${k}" ${ui.pstat === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
-    <div class="tblbox"><table style="min-width:640px"><thead><tr><th>Project</th><th>Customer</th><th>Dates</th><th class="r">Quotations</th><th class="r">Quoted</th></tr></thead><tbody>
+    <div class="tblbox"><table style="min-width:640px"><thead><tr><th>Project</th><th>Customer</th><th>Dates</th><th class="r">Quotes and jobs</th><th class="r">Quoted</th></tr></thead><tbody>
     ${list.map(p => { const qs = quotes(p); return `<tr><td class="acct"><a href="#projects" data-act="openProj" data-p="${esc(p.name)}"><b>${esc(p.name)}</b></a> ${pStatusChip(p.status)}</td><td>${esc(p.customer || '')}</td><td class="small">${p.start ? fmtDate(p.start) : ''}${p.end ? ' to ' + fmtDate(p.end) : ''}</td><td class="num">${qs.length}</td><td class="num">${num(qs.reduce((n, o) => n + o.total, 0))}</td></tr>`; }).join('') || '<tr><td colspan="5" class="empty">No projects here yet.</td></tr>'}</tbody></table></div>`;
 }
 function salesProjDetail() {
-  const name = ui.proj, m = (S.projects || []).find(p => p.name === name), qs = S.orders.filter(o => o.kind === 'quote' && o.project === name).sort((a, b) => b.date.localeCompare(a.date));
+  const name = ui.proj, m = (S.projects || []).find(p => p.name === name), qs = S.orders.filter(o => o.kind === 'quote' && o.project === name), js = S.orders.filter(o => o.kind === 'jo' && o.project === name).sort((a, b) => b.date.localeCompare(a.date));
   return `<div class="pagehead"><div><button class="btn ghost sm" data-act="closeProj">← All projects</button><h1 style="margin-top:8px">${esc(name)} ${m ? pStatusChip(m.status) : ''}</h1>
     <p>${m ? [m.customer && 'Customer: ' + esc(m.customer), m.manager && 'Lead: ' + esc(m.manager), m.start && 'Started ' + fmtDate(m.start), m.end && 'Target end ' + fmtDate(m.end)].filter(Boolean).join(' · ') : 'This name is used on quotations but has no project record.'}</p></div></div>
     ${ui.prf ? projForm() : ''}
-    <div class="row"><button class="btn" data-act="projNew" data-k="quote">New quotation</button>${m ? '<button class="btn ghost" data-act="editProj">Edit project</button>' : ''}</div>
+    <div class="row"><button class="btn" data-act="projNew" data-k="quote">New quotation</button>${canJob() ? '<button class="btn ghost" data-act="projNew" data-k="jo">New job order</button>' : ''}${m ? '<button class="btn ghost" data-act="editProj">Edit project</button>' : ''}</div>
     <section class="panel stack"><h2>Quotations</h2><div class="tblbox"><table style="min-width:520px"><thead><tr><th>Date</th><th>Number</th><th>Customer</th><th>Status</th><th class="r">Amount</th></tr></thead><tbody>
-    ${qs.map(o => `<tr><td style="white-space:nowrap">${fmtDate(o.date)}</td><td>${esc(o.number)}</td><td>${esc(o.party)}</td><td>${orderChip(o)}</td><td class="num">${num(o.total)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No quotations for this project yet.</td></tr>'}</tbody></table></div></section>`;
+    ${qs.map(o => `<tr><td style="white-space:nowrap">${fmtDate(o.date)}</td><td>${esc(o.number)}</td><td>${esc(o.party)}</td><td>${orderChip(o)}</td><td class="num">${num(o.total)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No quotations for this project yet.</td></tr>'}</tbody></table></div></section>
+    <section class="panel stack"><h2>Job orders</h2><div class="tblbox"><table style="min-width:520px"><thead><tr><th>Date</th><th>Number</th><th>Customer</th><th>Status</th><th class="r">Amount</th></tr></thead><tbody>
+    ${js.map(o => `<tr><td style="white-space:nowrap">${fmtDate(o.date)}</td><td>${esc(o.number)}</td><td>${esc(o.party)}</td><td>${orderChip(o)}</td><td class="num">${num(o.total)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No job orders for this project yet.</td></tr>'}</tbody></table></div></section>`;
 }
 function projList() {
-  if (isSales()) return salesProjList();
+  if (isLite()) return salesProjList();
   const q = ui.pq.trim().toLowerCase(); let list = projectList(S);
   if (ui.pstat === 'live') list = list.filter(r => ['active', 'hold'].includes(r.status)); else if (ui.pstat !== 'all') list = list.filter(r => r.status === ui.pstat);
   if (q) list = list.filter(r => (r.name + ' ' + (r.meta ? r.meta.customer : '')).toLowerCase().includes(q));
   const T = k => list.reduce((n, r) => n + r[k], 0);
-  return `<div class="pagehead"><div><h1>Projects</h1><p>Everything for each job in one place: quotations, invoices, bills, expenses, stock and payments.</p></div></div>
+  return `<div class="pagehead"><div><h1>Projects</h1><p class="help">Quotations, invoices, bills, expenses, stock and payments for each job.</p></div></div>
     ${can('staff') && !ui.prf ? '<div class="row"><button class="btn" data-act="newProj">New project</button></div>' : ''}${ui.prf ? projForm() : ''}
     <div class="row"><input id="pq" type="search" aria-label="Search projects" placeholder="Search projects or customers" value="${esc(ui.pq)}" data-bind="pq" data-rerender="1" style="max-width:320px">
       <label class="f" for="pstat" style="max-width:200px"><select id="pstat" aria-label="Show" data-bind="pstat" data-rerender="1"><option value="live" ${ui.pstat === 'live' ? 'selected' : ''}>In progress and on hold</option><option value="all" ${ui.pstat === 'all' ? 'selected' : ''}>All projects</option>${Object.entries(PROJECT_STATUS).map(([k, l]) => `<option value="${k}" ${ui.pstat === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
@@ -74,7 +76,7 @@ function projList() {
     ${list.map(r => `<tr><td class="acct"><a href="#projects" data-act="openProj" data-p="${esc(r.name)}"><b>${esc(r.name)}</b></a> ${pStatusChip(r.status)}${r.registered ? '' : ' <span class="chip">Not registered</span>'}<div class="muted small">${esc(r.meta && r.meta.customer || '')}</div></td>
       <td class="num">${num(r.billed)}</td><td class="num">${num(r.outstanding)}</td><td class="num">${num(r.revenue)}</td><td class="num">${num(r.cost)}</td><td class="num"><b>${num(r.margin)}</b></td><td class="num">${r.costUsed === null ? '<span class="muted">No budget</span>' : r.costUsed + '%'}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No projects here yet. Create one, then put its name on invoices, bills and entries.</td></tr>'}
     ${list.length ? `<tr class="grand"><td>Total</td><td class="num">${num(T('billed'))}</td><td class="num">${num(T('outstanding'))}</td><td class="num">${num(T('revenue'))}</td><td class="num">${num(T('cost'))}</td><td class="num">${num(T('margin'))}</td><td></td></tr>` : ''}</tbody></table></div>
-    <p class="muted small">Revenue and costs come from the books, so they follow each entry's project tag: sales, purchases, expenses, stock issued and payroll runs. Names used on documents but not yet registered appear here too.</p>`;
+    <p class="help muted small">Revenue and costs come from each entry's project tag. Names used on documents but not yet registered also appear here.</p>`;
 }
 
 /* ---- One project ---- */
@@ -109,7 +111,7 @@ function projDetail() {
     <div class="seg" role="tablist" aria-label="Project sections" style="display:flex;gap:6px;flex-wrap:wrap">${PT_TABS.map(([k, l]) => `<button class="btn ${ui.pt === k ? '' : 'ghost'} sm" role="tab" aria-selected="${ui.pt === k}" data-act="ptTab" data-k="${k}">${l}</button>`).join('')}</div>
     <section class="panel stack">${body}</section>`;
 }
-function viewProjects() { return ui.proj ? (isSales() ? salesProjDetail() : projDetail()) : projList(); }
+function viewProjects() { return ui.proj ? (isLite() ? salesProjDetail() : projDetail()) : projList(); }
 
 const PROJ_ACTIONS = {
   openProj: (b, ev) => { if (ev && ev.preventDefault) ev.preventDefault(); ui.proj = b.dataset.p; ui.pt = 'all'; ui.prf = null; ui.pbd = null; render(); window.scrollTo(0, 0); },
@@ -125,7 +127,7 @@ const PROJ_ACTIONS = {
     const k = b.dataset.k, name = ui.proj, m = (S.projects || []).find(x => x.name === name); ui.err = ''; ui.tab = ''; ui.menu = false;
     if (k === 'journal') { go('journal'); ACTIONS.toggleJ(); ui.jf.project = name; }
     else if (k === 'bill') { go('purchases'); ui.sub.purchases = 'bills'; ACTIONS.toggleD({ dataset: { kind: 'bill' } }); ui.df.project = name; }
-    else { go('sales'); ui.sub.sales = k === 'quote' ? 'orders' : 'invoices'; ACTIONS.toggleD({ dataset: { kind: k } }); ui.df.project = name; if (m && m.customer) ui.df.party = m.customer; }
+    else { goSales(k === 'quote' ? 'orders' : k === 'jo' ? 'jorders' : 'invoices'); ACTIONS.toggleD({ dataset: { kind: k } }); ui.df.project = name; if (m && m.customer) ui.df.party = m.customer; }
     render();
   },
   editCc: b => { const c = S.costCenters.find(x => x.id === b.dataset.id); ui.err = ''; ui.ccf = { id: c.id, name: c.name, active: c.active !== false }; render(); },

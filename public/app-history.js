@@ -37,7 +37,7 @@ function histCsvText() {
 }
 function startReplacement(d, reissue) {
   ui.err = ''; ui.dOpen = d.kind; const pl = payloadFromDoc(d);
-  ui.df = Object.assign(newDF(d.kind), { party: pl.party, tin: pl.tin, project: pl.project, cc: pl.cc, vatMode: pl.vatMode, vatAdj: pl.vatAdj, vatPct: String(pl.vatPct), vatAmt: pl.vatAmt ? inputVal(d.fx ? Math.round(pl.vatAmt / d.fx.rate) : pl.vatAmt) : '', ewtRate: String(pl.ewtRate), wh: pl.wh, poNo: d.poNo || '', due: d.due || addDays(today, 30), replaces: d.id, replacesNo: d.number, reason: '', cur: d.fx ? d.fx.cur : 'PHP', rate: d.fx ? String(Number(d.fx.rate)) : '',
+  ui.df = Object.assign(newDF(d.kind), { party: pl.party, tin: pl.tin, project: pl.project, cc: pl.cc, vatMode: pl.vatMode, vatAdj: pl.vatAdj, vatPct: String(pl.vatPct), vatAmt: pl.vatAmt ? inputVal(d.fx ? Math.round(pl.vatAmt / d.fx.rate) : pl.vatAmt) : '', ewtRate: String(pl.ewtRate), atc: d.atc || '', wh: pl.wh, poNo: d.poNo || '', due: d.due || addDays(today, 30), replaces: d.id, replacesNo: d.number, reason: '', cur: d.fx ? d.fx.cur : 'PHP', rate: d.fx ? String(Number(d.fx.rate)) : '',
     items: d.lines.map(l => ({ itemId: l.itemId || '', desc: l.desc, qty: String(l.qty), price: inputVal(d.fx && l.fxPrice != null ? l.fxPrice : l.price), vat: l.vat, account: l.itemId ? '' : l.account, tn: '' })) });
   ui.sub[d.kind === 'invoice' ? 'sales' : 'purchases'] = d.kind === 'invoice' ? 'invoices' : 'bills'; render(); window.scrollTo(0, 0);
 }

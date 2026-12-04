@@ -173,4 +173,13 @@ assert.throws(() => PR.saveSettings(P2, { factor: 100, schedule: 'semi', govTimi
   assert.throws(() => PR.saveMyInfo(P2, e.id, { birthdate: '2999-01-01' }), /future/); n++;
   assert.throws(() => PR.saveMyInfo(P2, e.id, { birthdate: '1999-02-30' }), /valid birth date/); n++;
   assert.throws(() => PR.saveMyInfo(P2, 'zz', {}), /not found/); n++; }
+{ const P3 = PR.newPayroll(); const e = PR.saveEmployee(P3, { name: 'Lia', rateType: 'monthly', monthly: 3000000, type: 'contractor', leaveCredits: { vacation: 5, sick: 2, service: 0, other: 0 } }); n++;
+  assert.strictEqual(e.type, 'contractor'); assert.strictEqual(e.leaveDays, 7); assert.strictEqual(PR.empType({}), 'fulltime'); n += 3;
+  assert.throws(() => PR.saveEmployee(P3, { name: 'Z', rateType: 'monthly', monthly: 100, type: 'x' }), /employment type/); n++;
+  const b = PR.leaveBalances(P3, 2026)[0]; assert.strictEqual(b.byType.find(x => x.type === 'sick').left, 2); n++;
+  PR.saveLeave(P3, { emp: e.id, date: '2026-03-02', days: 2, type: 'sick' }); n++;
+  assert.throws(() => PR.saveLeave(P3, { emp: e.id, date: '2026-03-09', days: 1, type: 'sick' }), /sick leave left/); n++;
+  PR.saveLeave(P3, { emp: e.id, date: '2026-03-10', days: 1, type: 'vacation' }); n++;
+  assert.throws(() => PR.deleteEmployee(P3, e.id), /Inactive/); n++;
+  P3.leaves = []; PR.deleteEmployee(P3, e.id); assert.strictEqual(P3.employees.length, 0); n += 2; }
 console.log('payroll: all', n, 'checks passed');

@@ -169,6 +169,9 @@ ok(C.integrity(s3).ok, 'integrity adjust');
   // BIR
   const mt = C.monthlyTax(s, C.addDays(today, -120), today); ok(mt.length >= 4, 'monthly rows'); eq(mt.reduce((a, r) => a + r.outVat, 0), C.vatSummary(s, mt[0].month + '-01', today).out.vat, 'months add up to VAT total');
   const ss = C.slsp(s, 'invoice', null, null); ok(ss.length > 0 && ss.every(r => r.gross !== 0), 'slsp sales'); eq(ss.reduce((a, r) => a + r.vat, 0), C.vatSummary(s, null, null).out.vat, 'slsp vat = vat summary');
+  { const t = C.createDoc(s, { kind: 'bill', party: 'Atc Supplier', date: today, ewtRate: 2, atc: 'wc160', items: [{ itemId: sv1.id, qty: 1, price: 100000, vat: 'vat' }] }); eq(t.atc, 'WC160', 'ATC saved in upper case');
+    eq(C.withholdingSchedules(s, null, null).ewt.find(x => x.number === t.number).atc, 'WC160', 'ATC reaches the withholding schedule');
+    const u = C.createDoc(s, { kind: 'bill', party: 'Atc Supplier', date: today, ewtRate: 2, atc: 'bad code', items: [{ itemId: sv1.id, qty: 2, price: 100000, vat: 'vat' }] }); eq(u.atc, undefined, 'invalid ATC ignored'); }
   const certs = C.certs2307(s, null, null); eq(certs.reduce((a, r) => a + r.tax, 0), C.withholdingSchedules(s, null, null).totalEwt, '2307 totals = ewt schedule');
   ok(C.integrity(s).ok, 'integrity after phase 3A: ' + C.integrity(s).issues.join(','));
 }
@@ -489,4 +492,31 @@ ok(C.integrity(JSON.parse(JSON.stringify(ex))).ok, 'round trip');
   C.setTaskStatus(s, a.id, 'done'); const pt = C.projectTasks(s, pr.id); ok(pt.done >= 1 && pt.list.indexOf(sub) === pt.list.indexOf(a) + 1, 'progress counts done tasks and subtasks sit under their parent');
   C.deleteTask(s, a.id); ok(!s.tasks.some(t => t.id === a.id || t.id === sub.id) && s.tasks.find(t => t.id === b.id).after === '', 'deleting a task removes its subtasks and clears links to it');
   assert.throws(() => C.setTaskStatus(s, b.id, 'nope'), /Choose a status/); n++; }
+
+// Petty cash (v2.8)
+{ const s = C.newState({ vatRegistered: true }), bank = C.acctByCode(s, '1020'), d = '2026-11-02';
+  const claim = o => C.submitPetty(s, Object.assign({ emp: 'e1', empName: 'Ana', date: d, vendor: 'National Bookstore', desc: 'Bond paper', cat: 'supplies', amount: 112000, receipt: { name: 'r.jpg', type: 'image/jpeg', size: 10 }, at: d }, o));
+  ok(C.pettyFund(s) === 0, 'petty fund starts empty');
+  assert.throws(() => C.replenishPetty(s, { date: d, amount: 0, from: bank.id }), /amount/); n++;
+  assert.throws(() => C.replenishPetty(s, { date: d, amount: 500000, from: C.acctByCode(s, '1010').id }), /cash or bank/); n++;
+  C.replenishPetty(s, { date: d, amount: 500000, from: bank.id }); ok(C.pettyFund(s) === 500000, 'replenish adds to the fund');
+  assert.throws(() => claim({ vendor: '' }), /store or person/); n++;
+  assert.throws(() => claim({ desc: '' }), /what it was for/); n++;
+  assert.throws(() => claim({ amount: 0 }), /amount/); n++;
+  assert.throws(() => claim({ cat: 'zz' }), /kind of expense/); n++;
+  assert.throws(() => claim({ date: '2999-01-01' }), /future/); n++;
+  const a = claim({}), b = claim({ amount: 56000, vat: true });
+  ok(a.status === 'pending' && a.no !== b.no, 'claims start pending with their own numbers');
+  assert.throws(() => C.cancelPetty(s, a.id, 'someone-else'), /not found/); n++;
+  assert.throws(() => C.decidePetty(s, { id: a.id, decision: 'reject', note: '', by: 'M', today: d }), /why/); n++;
+  const exp = C.acctByCode(s, '6300'); C.decidePetty(s, { id: a.id, decision: 'approve', account: exp.id, date: d, by: 'M', today: d });
+  ok(a.status === 'approved' && C.pettyFund(s) === 500000 - 112000, 'approving pays from the fund');
+  C.decidePetty(s, { id: b.id, decision: 'approve', account: exp.id, vat: true, date: d, by: 'M', today: d });
+  const iv = C.acctByCode(s, '1300'), tb = C.totalsByAccount(s); ok(C.natBalance(iv, tb[iv.id]) > 0 && C.pettyFund(s) === 500000 - 112000 - 56000, 'VAT claim splits out input VAT');
+  assert.throws(() => C.decidePetty(s, { id: a.id, decision: 'approve', account: exp.id, date: d }), /already/); n++;
+  assert.throws(() => C.cancelPetty(s, a.id, 'e1'), /still waiting/); n++;
+  const c = claim({}); C.decidePetty(s, { id: c.id, decision: 'reject', note: 'Not a business expense', by: 'M', today: d }); ok(c.status === 'rejected' && C.pettyFund(s) === 500000 - 168000, 'rejecting does not touch the fund');
+  const big = claim({ amount: 400000 }); assert.throws(() => C.decidePetty(s, { id: big.id, decision: 'approve', account: exp.id, date: d }), /Replenish/); n++;
+  C.cancelPetty(s, big.id, 'e1'); ok(!s.petty.some(x => x.id === big.id), 'owner can withdraw a waiting claim');
+  ok(C.integrity(s).ok, 'books balance after petty cash'); }
 console.log('core: all', n, 'checks passed');

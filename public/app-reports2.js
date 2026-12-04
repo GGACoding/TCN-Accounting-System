@@ -84,12 +84,44 @@ const E = (() => {
 /* ---- Printing: working 2307 and project statement ---- */
 function print2307HTML(r, from, to) {
   const st = S.settings;
-  return `<div class="payslip"><h2 style="text-align:center">Certificate of Creditable Tax Withheld at Source</h2><p style="text-align:center;margin-top:-6px">Working copy to prepare BIR Form 2307 · period ${fmtDate(from)} to ${fmtDate(to)}</p>
-    <p><b>Payee (supplier):</b> ${esc(r.party)}${r.tin ? ' · TIN ' + esc(r.tin) : ''}${r.address ? '<br>' + esc(r.address) : ''}</p><p><b>Payor (withholding agent):</b> ${esc(st.name)}${st.tin ? ' · TIN ' + esc(st.tin) : ''}${st.address ? '<br>' + esc(st.address) : ''}</p>
-    <table><thead><tr><th>Date</th><th>Bill</th><th class="r">Income payment</th><th class="r">Rate</th><th class="r">Tax withheld</th></tr></thead><tbody>
-    ${r.rows.map(x => `<tr><td>${fmtDate(x.date)}</td><td>${esc(x.number)}</td><td class="num">${num(x.base)}</td><td class="num">${x.rate}%</td><td class="num">${num(x.amount)}</td></tr>`).join('')}
-    <tr class="grand"><td colspan="2">Total</td><td class="num">${num(r.base)}</td><td></td><td class="num">${num(r.tax)}</td></tr></tbody></table>
-    <p style="margin-top:34px">Authorized signatory: ______________________________</p><p style="font-size:12px">Figures are taken from the books. The official BIR Form 2307, with the ATC code, is what the supplier files.</p></div>`;
+  const bx = (txt, groups, sep) => { const t = String(txt || '').replace(/\s/g, ''); let k = 0; return '<span class="bx">' + groups.map((n, gi) => (gi && sep ? '<u></u>' : '') + '<span class="gp">' + Array.from({ length: n }, () => `<i>${esc(t[k++] || '')}</i>`).join('') + '</span>').join('') + '</span>'; };
+  const dateBx = d => bx(d ? d.slice(5, 7) + d.slice(8, 10) + d.slice(0, 4) : '', [2, 2, 4]);
+  const tinBx = tin => { const d = String(tin || '').replace(/\D/g, ''); return bx(d, [3, 3, 3, 5], true); };
+  const zipBx = a => { const m = String(a || '').match(/\b(\d{4})\s*$/); return `<span class="bx"><span class="gp">${[0, 1, 2, 3].map(i => `<i>${m ? m[1][i] : ''}</i>`).join('')}</span></span>`; };
+  const KIND = { 1: 'Goods', 2: 'Services', 5: 'Rent, or professional fees of individuals', 10: 'Professional fees', 15: 'Professional fees (firm)' };
+  const q0 = Number(from.slice(5, 7)) - 1, f = v => v ? num(v) : '';
+  const g = new Map();
+  r.rows.forEach(x => { const k = (x.atc || '') + '|' + x.rate, o = g.get(k) || { rate: x.rate, atc: x.atc || '', m: [0, 0, 0], tax: 0 }; const mi = Math.max(0, Math.min(2, Number(x.date.slice(5, 7)) - 1 - q0)); o.m[mi] += x.base; o.tax += x.amount; g.set(k, o); });
+  const lines = Array.from(g.values()).sort((a, b) => (a.atc + a.rate).localeCompare(b.atc + b.rate));
+  const blank = n => Array.from({ length: n }, () => '<tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('');
+  const rowsHTML = lines.map(l => `<tr><td class="l">${esc(KIND[l.rate] || l.rate + '% withholding')} (${l.rate}%)</td><td>${esc(l.atc)}</td><td class="n">${f(l.m[0])}</td><td class="n">${f(l.m[1])}</td><td class="n">${f(l.m[2])}</td><td class="n">${f(l.m[0] + l.m[1] + l.m[2])}</td><td class="n">${f(l.tax)}</td></tr>`).join('');
+  const sigRow = `<div class="ar"><div class="al">Tax Agent Accreditation No./<br>Attorney's Roll No. (if applicable)</div><div class="fb"></div><div class="al c">Date of Issue<br><em>(MM/DD/YYYY)</em></div>${dateBx('')}<div class="al c">Date of Expiry<br><em>(MM/DD/YYYY)</em></div>${dateBx('')}</div>`;
+  return `<div class="f2307">
+    <div class="top"><div class="seal"><span class="sl"></span><div><b>Republic of the Philippines</b><br><b>Department of Finance</b><br><b>Bureau of Internal Revenue</b></div></div></div>
+    <div class="hd"><div class="fno">BIR Form No.<b>2307</b><span>January 2018 (ENCS)</span></div><div class="ti">Certificate of Creditable Tax<br>Withheld at Source</div><div class="bc"><div class="bars"></div><span>2307 01/18ENCS</span></div></div>
+    <div class="nt">Fill in all applicable spaces. Mark all appropriate boxes with an "X".</div>
+    <div class="bar"><span><b>1</b> &nbsp; For the Period</span><span>From ${dateBx(from)} <em>(MM/DD/YYYY)</em></span><span>To ${dateBx(to)} <em>(MM/DD/YYYY)</em></span></div>
+    <div class="part">Part I – Payee Information</div>
+    <div class="gr"><div class="fr"><b>2</b> Taxpayer Identification Number <em>(TIN)</em> ${tinBx(r.tin)}</div>
+    <div class="fr"><b>3</b> Payee's Name <em>(Last Name, First Name, Middle Name for Individual OR Registered Name for Non-Individual)</em><div class="fld">${esc(r.party)}</div></div>
+    <div class="fr two"><div><b>4</b> Registered Address<div class="fld">${esc(r.address || '')}</div></div><div class="zp"><b>4A</b> ZIP Code ${zipBx(r.address)}</div></div>
+    <div class="fr"><b>5</b> Foreign Address, <em>if applicable</em><div class="fld"></div></div></div>
+    <div class="part">Part II – Payor Information</div>
+    <div class="gr"><div class="fr"><b>6</b> Taxpayer Identification Number <em>(TIN)</em> ${tinBx(st.tin)}</div>
+    <div class="fr"><b>7</b> Payor's Name <em>(Last Name, First Name, Middle Name for Individual OR Registered Name for Non-Individual)</em><div class="fld">${esc(st.name)}</div></div>
+    <div class="fr two"><div><b>8</b> Registered Address<div class="fld">${esc(st.address || '')}</div></div><div class="zp"><b>8A</b> ZIP Code ${zipBx(st.address)}</div></div></div>
+    <div class="part">Part III – Details of Monthly Income Payments and Taxes Withheld</div>
+    <table class="dt"><thead><tr><th rowspan="2" class="w1">Income Payments Subject to Expanded<br>Withholding Tax</th><th rowspan="2" class="w2">ATC</th><th colspan="4">AMOUNT OF INCOME PAYMENTS</th><th rowspan="2" class="w3">Tax Withheld for the<br>Quarter</th></tr><tr><th>1st Month of the<br>Quarter</th><th>2nd Month of the<br>Quarter</th><th>3rd Month of the<br>Quarter</th><th>Total</th></tr></thead><tbody>
+    ${rowsHTML}${blank(Math.max(0, 9 - lines.length))}
+    <tr class="tt"><td class="l">Total</td><td></td><td></td><td></td><td></td><td class="n">${f(r.base)}</td><td class="n">${f(r.tax)}</td></tr>
+    <tr class="sh"><td class="l" colspan="7">Money Payments Subject to Withholding of Business Tax (Government &amp; Private)</td></tr>
+    ${blank(8)}
+    <tr class="tt"><td class="l">Total</td><td></td><td></td><td></td><td></td><td></td><td></td></tr></tbody></table>
+    <p class="dc">We declare under the penalties of perjury that this certificate has been made in good faith, verified by us, and to the best of our knowledge and belief, is true and correct, pursuant to the provisions of the National Internal Revenue Code, as amended, and the regulations issued under authority thereof. Further, we give our consent to the processing of our information as contemplated under the *Data Privacy Act of 2012 (R.A. No. 10173) for legitimate and lawful purposes.</p>
+    <div class="sb"></div><div class="sc">Signature over Printed Name of Payor/Payor's Authorized Representative/Tax Agent<br><em>(Indicate Title/Designation and TIN)</em></div>${sigRow}
+    <div class="cfm">CONFORME:</div><div class="sb"></div><div class="sc">Signature over Printed Name of Payee/Payee's Authorized Representative/Tax Agent<br><em>(Indicate Title/Designation and TIN)</em></div>${sigRow}
+    <div class="dn">*NOTE: The BIR Data Privacy is in the BIR website (www.bir.gov.ph)</div>
+  </div>`;
 }
 function statementHTML(project) {
   const st = projectStatement(S, project), s = S.settings;

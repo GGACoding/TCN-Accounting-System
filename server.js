@@ -74,6 +74,7 @@ db.prepare("INSERT OR IGNORE INTO chat_channels(id,name,kind,created_by,created_
   if (!cols.includes('can_acct')) db.exec('ALTER TABLE users ADD COLUMN can_acct INTEGER NOT NULL DEFAULT 1');
   if (!cols.includes('can_hr')) { db.exec('ALTER TABLE users ADD COLUMN can_hr INTEGER NOT NULL DEFAULT 0'); db.exec('UPDATE users SET can_hr=1 WHERE can_payroll=1'); }
   if (!cols.includes('emp_id')) db.exec("ALTER TABLE users ADD COLUMN emp_id TEXT NOT NULL DEFAULT ''"); }
+if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'can_teams')) db.exec('ALTER TABLE users ADD COLUMN can_teams INTEGER NOT NULL DEFAULT 0');
 if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'can_payroll')) db.exec('ALTER TABLE users ADD COLUMN can_payroll INTEGER NOT NULL DEFAULT 0');
 
 /* ---------- Books and payroll: held in memory, mirrored to SQLite on every change ---------- */
@@ -184,7 +185,7 @@ function picCheck(image, max) {
 const setPic = (id, image) => db.prepare('INSERT INTO pics(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(id, image);
 const delPic = (id) => db.prepare('DELETE FROM pics WHERE id=?').run(id);
 const SELFIE_MAX = 120000, FACE_MAX = 160000;
-const docArgs = (a) => ({ kind: a.kind, party: str(a.party, 150), tin: str(a.tin, 30), number: str(a.number, 40), ref: str(a.ref, 60), date: str(a.date, 10), due: str(a.due, 10), project: str(a.project, 100), vatMode: a.vatMode, vatAdj: a.vatAdj, vatPct: a.vatPct === '' || a.vatPct == null ? '' : N(a.vatPct), vatAmt: sInt(a.vatAmt), ewtRate: N(a.ewtRate), items: cleanItems(a.items), cc: str(a.cc, 20), wh: str(a.wh, 20), cur: str(a.cur, 3) || 'PHP', rate: Number(a.rate) || 0, poNo: str(a.poNo, 40), allowDup: a.allowDup === true, replaces: str(a.replaces, 20), reason: str(a.reason, 200) });
+const docArgs = (a) => ({ atc: str(a.atc, 8), kind: a.kind, party: str(a.party, 150), tin: str(a.tin, 30), number: str(a.number, 40), ref: str(a.ref, 60), date: str(a.date, 10), due: str(a.due, 10), project: str(a.project, 100), vatMode: a.vatMode, vatAdj: a.vatAdj, vatPct: a.vatPct === '' || a.vatPct == null ? '' : N(a.vatPct), vatAmt: sInt(a.vatAmt), ewtRate: N(a.ewtRate), items: cleanItems(a.items), cc: str(a.cc, 20), wh: str(a.wh, 20), cur: str(a.cur, 3) || 'PHP', rate: Number(a.rate) || 0, poNo: str(a.poNo, 40), allowDup: a.allowDup === true, replaces: str(a.replaces, 20), reason: str(a.reason, 200) });
 function empOf(p, u) { const e = u.emp_id && p.employees.find(x => x.id === u.emp_id && x.status === 'active'); if (!e) bad('Your login is not linked to an employee record. Ask HR to link it.'); return e; }
 const OPS = {
   saveCostCenter: { need: 'admin', run: (s, a) => core.saveCostCenter(s, { id: str(a.id, 20), name: str(a.name, 50), active: a.active }).name },
@@ -227,6 +228,17 @@ const OPS = {
     db.prepare('INSERT INTO emp_files(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(id, data); return name + ' was added'; } },
   'hr.deleteMyFile': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const e = empOf(p, u); const i = (e.docs || []).findIndex(d => d.id === str(a.id, 20)); if (i < 0) bad('File not found.'); const [d] = e.docs.splice(i, 1); db.prepare('DELETE FROM emp_files WHERE id=?').run(d.id); return d.name + ' was deleted'; } },
   'hr.requestLeave': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const q = tk.requestLeave(p, empOf(p, u), { date: str(a.date, 10), days: N(a.days), type: str(a.type, 10), note: str(a.note, 150), asked: new Date().toISOString().slice(0, 10) }); return 'Leave requested from ' + q.date; } },
+  'hr.pettySubmit': { need: 'hr', pay: true, run: (s, a, p, u) => { const e = empOf(p, u);
+    const type = str(a.type, 120); if (!ATT_TYPES.has(type) || !/^(image\/|application\/pdf)/.test(type)) bad('Attach a photo or PDF of the receipt.');
+    const data = typeof a.data === 'string' ? a.data : ''; if (!data || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) bad('The receipt could not be read.');
+    const size = Math.floor(data.length * 3 / 4); if (size > ATT_MAX) bad('The receipt can be up to 3 MB.'); { const why = fileCheck(type, data); if (why) bad(why); }
+    if ((s.petty || []).filter(c => c.emp === e.id && c.status === 'pending').length >= 20) bad('You already have 20 claims waiting. Wait for them to be approved.');
+    const name = str(a.name, 120).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_') || 'receipt';
+    const c = core.submitPetty(s, { emp: e.id, empName: e.name, date: str(a.date, 10), vendor: str(a.vendor, 120), desc: str(a.desc, 200), cat: str(a.cat, 12), amount: Math.round(N(a.amount) * 100), vat: !!a.vat, receipt: { name, type, size }, at: new Date().toISOString().slice(0, 10) });
+    db.prepare('INSERT INTO emp_files(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(c.id, data); return c.no + ' was sent for approval'; } },
+  'hr.pettyCancel': { need: 'hr', pay: true, run: (s, a, p, u) => { const e = empOf(p, u); const c = core.cancelPetty(s, str(a.id, 20), e.id); db.prepare('DELETE FROM emp_files WHERE id=?').run(c.id); return c.no + ' was withdrawn'; } },
+  pettyReplenish: { need: 'staff', run: (s, a) => { const e = core.replenishPetty(s, { date: str(a.date, 10), amount: Math.round(N(a.amount) * 100), from: str(a.from, 20), memo: str(a.memo, 150), ref: str(a.ref, 40) }); return e.no; } },
+  pettyDecide: { need: 'staff', run: (s, a, p, u) => { const x = core.decidePetty(s, { id: str(a.id, 20), decision: a.decision === 'reject' ? 'reject' : 'approve', account: str(a.account, 20), vat: !!a.vat, date: str(a.date, 10), note: str(a.note, 200), project: str(a.project, 100), by: u ? u.name : '', today: new Date().toISOString().slice(0, 10) }); return x.no + ' ' + x.status; } },
   'hr.cancelLeaveReq': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { tk.cancelLeaveReq(p, empOf(p, u), str(a.id, 20)); return 'Leave request cancelled'; } },
   'hr.saveDtr': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const r = tk.saveDtr(p, { emp: str(a.emp, 20), date: str(a.date, 10), in: str(a.in, 5), out: str(a.out, 5), note: str(a.note, 150), otApproved: a.otApproved === undefined || a.otApproved === '' ? undefined : N(a.otApproved) }, u.name); return 'Time record ' + r.date; } },
   'hr.deleteDtr': { need: 'payroll', pay: true, hr: true, run: (s, a, p) => { const r = tk.deleteDtr(p, str(a.id, 20)); delPic('s-' + r.id + '-in'); delPic('s-' + r.id + '-out'); return 'Deleted time record ' + r.date; } },
@@ -252,7 +264,7 @@ const OPS = {
   reissueDoc: { need: 'admin', run: (s, a) => { if (!str(a.replaces, 20)) bad('Choose the document to replace.'); const d = core.createDoc(s, docArgs(a)); return d.number + ' replaces ' + d.replaces; } },
   saveRecurring: { need: 'staff', run: (s, a) => { const p = a.payload || {}; const payload = a.kind === 'journal'
     ? { memo: str(p.memo, 200), ref: str(p.ref, 60), project: str(p.project, 100), cc: str(p.cc, 20), partyId: str(p.partyId, 20), lines: arr(p.lines).map(l => ({ acct: str(l.acct, 20), debit: sInt(l.debit), credit: sInt(l.credit), cc: str(l.cc, 20) })) }
-    : { party: str(p.party, 150), tin: str(p.tin, 30), ref: str(p.ref, 60), project: str(p.project, 100), vatMode: p.vatMode, vatAdj: p.vatAdj, vatPct: p.vatPct === '' || p.vatPct == null ? '' : N(p.vatPct), vatAmt: sInt(p.vatAmt), ewtRate: N(p.ewtRate), items: cleanItems(p.items).map(i => ({ itemId: i.itemId, desc: i.desc, qty: i.qty, price: i.price, vat: i.vat, account: i.account })), cc: str(p.cc, 20), wh: str(p.wh, 20) };
+    : { party: str(p.party, 150), tin: str(p.tin, 30), ref: str(p.ref, 60), project: str(p.project, 100), vatMode: p.vatMode, vatAdj: p.vatAdj, vatPct: p.vatPct === '' || p.vatPct == null ? '' : N(p.vatPct), vatAmt: sInt(p.vatAmt), ewtRate: N(p.ewtRate), atc: str(p.atc, 8), items: cleanItems(p.items).map(i => ({ itemId: i.itemId, desc: i.desc, qty: i.qty, price: i.price, vat: i.vat, account: i.account })), cc: str(p.cc, 20), wh: str(p.wh, 20) };
     const r = core.saveRecurring(s, { id: str(a.id, 20), name: str(a.name, 80), kind: a.kind, every: a.every, next: str(a.next, 10), end: str(a.end, 10), dueDays: N(a.dueDays), active: a.active !== false, payload }); return r.name; } },
   deleteRecurring: { need: 'staff', run: (s, a) => { core.deleteRecurring(s, str(a.id, 20)); return 'removed'; } },
   runRecurring: { need: 'staff', run: (s, a) => core.runRecurring(s, str(a.id, 20), srvToday(a)) },
@@ -314,6 +326,8 @@ const OPS = {
       { const pd = b.pics && typeof b.pics === 'object' ? b.pics : {}; for (const [id, d] of Object.entries(pd)) { if (PIC_ID.test(id) && typeof d === 'string' && d.length <= FACE_MAX && IMG_RE.test(d) && !fileCheck(/^data:(image\/[a-z]+);/.exec(d)[1], d.split(',')[1])) db.prepare('INSERT OR REPLACE INTO pics(id,data) VALUES(?,?)').run(id, d); } }
       { const fd = b.empFiles && typeof b.empFiles === 'object' ? b.empFiles : {}; py.seq.edoc = py.seq.edoc || 0;
         py.employees.forEach(e => { e.docs = (Array.isArray(e.docs) ? e.docs : []).filter(d => { const x = fd[d && d.id]; if (d && /^q\d+$/.test(d.id) && ATT_TYPES.has(d.type) && typeof x === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(x) && x.length <= Math.ceil(ATT_MAX * 4 / 3) + 4 && !fileCheck(d.type, x)) { db.prepare('INSERT OR REPLACE INTO emp_files(id,data) VALUES(?,?)').run(d.id, x); py.seq.edoc = Math.max(py.seq.edoc, Number(d.id.slice(1))); d.kind = ['training', 'bir2316', 'other'].includes(d.kind) ? d.kind : 'other'; d.name = str(d.name, 120); d.size = Number(d.size) || 0; d.at = str(d.at, 10); return true; } return false; }); }); }
+      { const fd = b.empFiles && typeof b.empFiles === 'object' ? b.empFiles : {}; bk.petty = (Array.isArray(bk.petty) ? bk.petty : []).filter(c => c && typeof c.id === 'string' && /^pc\d+$/.test(c.id)); bk.seq.petty = bk.seq.petty || 0;
+        bk.petty.forEach(c => { const r = c.receipt, x = fd[c.id]; if (r && ATT_TYPES.has(r.type) && typeof x === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(x) && x.length <= Math.ceil(ATT_MAX * 4 / 3) + 4 && !fileCheck(r.type, x)) { db.prepare('INSERT OR REPLACE INTO emp_files(id,data) VALUES(?,?)').run(c.id, x); r.name = str(r.name, 120); r.size = Number(r.size) || 0; } else c.receipt = null; bk.seq.petty = Math.max(bk.seq.petty, Number(c.id.slice(2)) || 0); }); }
       Object.keys(s).forEach(k => delete s[k]); Object.assign(s, bk); Object.keys(p).forEach(k => delete p[k]); Object.assign(p, py);
       return 'Backup restored (' + bk.entries.length + ' entries, ' + py.employees.length + ' employees)';
     },
@@ -324,7 +338,9 @@ const OPS = {
     if (r.errors.length) bad('Nothing was imported. ' + r.errors.length + ' row' + (r.errors.length > 1 ? 's' : '') + ' need fixing. Row ' + r.errors[0].row + ': ' + r.errors[0].msg);
     return 'import employees: ' + r.added + ' added, ' + r.skipped.length + ' skipped';
   } },
-  'payroll.saveEmployee': { need: 'payroll', pay: true, run: (s, a, p) => { const shift = tk.cleanShift(a.shift); const e = payroll.saveEmployee(p, { id: str(a.id, 20), name: str(a.name, 100), no: str(a.no, 20), position: str(a.position, 80), rateType: a.rateType, monthly: sInt(a.monthly), daily: sInt(a.daily), allowance: sInt(a.allowance), deminimis: sInt(a.deminimis), tin: str(a.tin, 30), sssNo: str(a.sssNo, 30), phicNo: str(a.phicNo, 30), hdmfNo: str(a.hdmfNo, 30), hired: str(a.hired, 10), contact: a.contact && typeof a.contact === 'object' ? a.contact : undefined, leaveDays: a.leaveDays, sss: a.sss !== false, phic: a.phic !== false, hdmf: a.hdmf !== false, mwe: !!a.mwe, status: a.status }); if (shift) e.shift = shift; else delete e.shift; if (a.photo === '') { delPic('pe-' + e.id); e.photoV = 0; } else if (typeof a.photo === 'string') { setPic('pe-' + e.id, picCheck(a.photo, FACE_MAX)); e.photoV = (e.photoV || 0) + 1; } return e.no + ' ' + e.name; } },
+  'payroll.deleteEmployee': { need: 'payroll', pay: true, run: (s, a, p) => { const id = str(a.id, 20); if ((s.petty || []).some(c => c.emp === id)) bad('This employee has petty cash claims on record. Set them to Inactive instead.'); const e = payroll.deleteEmployee(p, id); delPic('pe-' + id);
+    (e.docs || []).forEach(d => db.prepare('DELETE FROM emp_files WHERE id=?').run(d.id)); db.prepare("UPDATE users SET emp_id='' WHERE emp_id=?").run(id); return e.no + ' ' + e.name + ' was deleted'; } },
+  'payroll.saveEmployee': { need: 'payroll', pay: true, run: (s, a, p) => { const shift = tk.cleanShift(a.shift); const e = payroll.saveEmployee(p, { id: str(a.id, 20), name: str(a.name, 100), no: str(a.no, 20), position: str(a.position, 80), rateType: a.rateType, monthly: sInt(a.monthly), daily: sInt(a.daily), allowance: sInt(a.allowance), deminimis: sInt(a.deminimis), tin: str(a.tin, 30), sssNo: str(a.sssNo, 30), phicNo: str(a.phicNo, 30), hdmfNo: str(a.hdmfNo, 30), hired: str(a.hired, 10), contact: a.contact && typeof a.contact === 'object' ? a.contact : undefined, leaveDays: a.leaveDays, leaveCredits: a.leaveCredits && typeof a.leaveCredits === 'object' ? a.leaveCredits : undefined, type: str(a.type, 20), sss: a.sss !== false, phic: a.phic !== false, hdmf: a.hdmf !== false, mwe: !!a.mwe, status: a.status }); if (shift) e.shift = shift; else delete e.shift; if (a.photo === '') { delPic('pe-' + e.id); e.photoV = 0; } else if (typeof a.photo === 'string') { setPic('pe-' + e.id, picCheck(a.photo, FACE_MAX)); e.photoV = (e.photoV || 0) + 1; } return e.no + ' ' + e.name; } },
   'payroll.saveSettings': { need: 'payroll', pay: true, run: (s, a, p) => { payroll.saveSettings(p, { factor: N(a.factor), schedule: a.schedule, govTiming: a.govTiming }); return 'Payroll settings'; } },
   'payroll.postRun': { need: 'payroll', pay: true, run: (s, a, p) => { const r = payroll.postRun(s, p, { type: a.type, from: str(a.from, 10), to: str(a.to, 10), payDate: str(a.payDate, 10), idx: N(a.idx), label: str(a.label, 100), project: str(a.project, 100), cc: str(a.cc, 20), inputs: cleanInputs(a.inputs) }); return r.label + ' (' + r.slips.length + ' employees)'; } },
   'payroll.payRun': { need: 'payroll', pay: true, run: (s, a, p) => { const r = payroll.payRun(s, p, { runId: str(a.runId, 20), date: str(a.date, 10), account: str(a.account, 20) }); return r.label; } },
@@ -338,29 +354,38 @@ function salesCheck(s, name, a) {
   if (name === 'saveOrder') { if (a.kind !== 'quote') bad('Your role can only create quotations.'); if (a.id) { const o = s.orders.find(x => x.id === str(a.id, 20)); if (!o || o.kind !== 'quote') bad('Quotation not found.'); } }
   if (name === 'setOrderStatus') { const o = s.orders.find(x => x.id === str(a.id, 20)); if (!o || o.kind !== 'quote') bad('Your role can only change quotations.'); }
 }
+/* A cut-down copy of the books for logins that only work with quotations (and job orders): no ledger, bills, costs, stock values or payroll. */
+function liteBooks(kinds) {
+  const S = STATE, orders = S.orders.filter(o => kinds.includes(o.kind)), ids = new Set(orders.map(o => o.id));
+  return { accounts: S.accounts.filter(a => a.type === 'revenue'), warehouses: S.warehouses, costCenters: S.costCenters, projects: S.projects, tasks: S.tasks, orders,
+    parties: S.parties.filter(p => p.kind !== 'supplier').map(p => ({ id: p.id, name: p.name, tin: p.tin, address: p.address, kind: p.kind, phone: p.phone, email: p.email })),
+    items: S.items.map(i => ({ id: i.id, name: i.name, sku: i.sku, unit: i.unit, price: i.price, vat: i.vat, track: i.track, kind: i.kind, account: i.account, active: i.active })),
+    attach: S.attach.filter(x => x.ref === 'order' && ids.has(x.rid)) };
+}
 /* People with HR access but no Accounting access get no books at all, only what the payroll screens need (account names for the bank choice, cost centres, projects). */
 function hrOnlyState(user) {
-  const S = STATE, st = S.settings, pay = canDo(user, 'payroll');
-  return { v: S.v, example: false, seq: S.seq, settings: { name: st.name, tin: st.tin, address: st.address, currency: st.currency, vatRegistered: st.vatRegistered, vatRate: st.vatRate, defaults: st.defaults, prefixes: st.prefixes, lockDate: st.lockDate },
-    accounts: pay ? S.accounts : [], entries: [], docs: [], moves: [], recons: [], assets: [], accruals: [], recurring: [], parties: [], items: [], orders: [], warehouses: [], costCenters: pay ? S.costCenters : [], projects: pay ? S.projects : [], attach: [] };
+  const S = STATE, st = S.settings, pay = canDo(user, 'payroll'), tm = !!user.can_teams;
+  const base = { v: S.v, example: false, seq: S.seq, settings: { name: st.name, tin: st.tin, address: st.address, currency: st.currency, vatRegistered: st.vatRegistered, vatRate: st.vatRate, defaults: st.defaults, prefixes: st.prefixes, lockDate: st.lockDate },
+    accounts: pay ? S.accounts : [], entries: [], docs: [], moves: [], recons: [], assets: [], accruals: [], recurring: [], parties: [], items: [], orders: [], warehouses: [], costCenters: pay ? S.costCenters : [], projects: pay || tm ? S.projects : [], tasks: tm ? S.tasks : [], attach: [] };
+  if (tm) { const l = liteBooks(['quote', 'jo']); Object.assign(base, l, { accounts: pay ? S.accounts : l.accounts, costCenters: l.costCenters }); }
+  return base;
 }
 function stateFor(user) {
   if (user.role !== 'admin' && !hasAcct(user)) return hrOnlyState(user);
   if (user.role !== 'sales') return STATE;
-  const S = STATE, quotes = S.orders.filter(o => o.kind === 'quote'), qids = new Set(quotes.map(o => o.id)), st = S.settings;
-  return { v: S.v, example: false, seq: S.seq, settings: { name: st.name, tin: st.tin, address: st.address, currency: st.currency, vatRegistered: st.vatRegistered, vatRate: st.vatRate, defaults: st.defaults, prefixes: st.prefixes, lockDate: st.lockDate },
-    accounts: S.accounts.filter(a => a.type === 'revenue'), entries: [], docs: [], moves: [], recons: [], assets: [], accruals: [], recurring: [], budgets: undefined,
-    parties: S.parties.filter(p => p.kind !== 'supplier').map(p => ({ id: p.id, name: p.name, tin: p.tin, address: p.address, kind: p.kind, phone: p.phone, email: p.email })),
-    items: S.items.map(i => ({ id: i.id, name: i.name, sku: i.sku, unit: i.unit, price: i.price, vat: i.vat, track: i.track, kind: i.kind, account: i.account, active: i.active })),
-    orders: quotes, warehouses: S.warehouses, costCenters: S.costCenters, projects: S.projects, tasks: S.tasks, attach: S.attach.filter(x => x.ref === 'order' && qids.has(x.rid)) };
+  const S = STATE, st = S.settings;
+  return Object.assign({ v: S.v, example: false, seq: S.seq, settings: { name: st.name, tin: st.tin, address: st.address, currency: st.currency, vatRegistered: st.vatRegistered, vatRate: st.vatRate, defaults: st.defaults, prefixes: st.prefixes, lockDate: st.lockDate },
+    entries: [], docs: [], moves: [], recons: [], assets: [], accruals: [], recurring: [], budgets: undefined }, liteBooks(['quote']));
 }
 
 function runOp(user, name, args) {
   const op = Object.hasOwn(OPS, name) ? OPS[name] : null;
   if (!op) bad('Unknown action.');
-  if (user.role !== 'admin' && !hasAcct(user) && !/^(hr|payroll)\./.test(name)) { const e = new Error('Your login does not include Accounting.'); e.status = 403; throw e; }
+  const teamsOp = !hasAcct(user) && !!user.can_teams && TEAMS_OPS.has(name);
+  if (teamsOp && !TASK_OPS.has(name) && STATE) { try { teamsCheck(STATE, name, args || {}); } catch (e) { e.status = 403; throw e; } }
+  if (user.role !== 'admin' && !hasAcct(user) && !/^(hr|payroll)\./.test(name) && !teamsOp) { const e = new Error('Your login does not include Accounting.'); e.status = 403; throw e; }
   if (user.role === 'sales' && !name.startsWith('hr.')) { if (!STATE) bad('The business has not been set up yet.'); try { salesCheck(STATE, name, args || {}); } catch (e) { e.status = 403; throw e; } }
-  else if (!canDo(user, op.need)) { const e = new Error(op.need === 'payroll' ? 'You do not have payroll access.' : 'Your role does not allow this.'); e.status = 403; throw e; }
+  else if (!teamsOp && !canDo(user, op.need)) { const e = new Error(op.need === 'payroll' ? 'You do not have payroll access.' : 'Your role does not allow this.'); e.status = 403; throw e; }
   if (!STATE) bad('The business has not been set up yet.');
   if (op.hr) { // time records only: the books are not touched, so they are not copied or re-checked
     const nextPay = structuredClone(PAY); let d; try { d = op.run(null, args || {}, nextPay, user); } catch (e) { if (!e.status) e.status = 400; throw e; }
@@ -369,7 +394,7 @@ function runOp(user, name, args) {
   const next = structuredClone(STATE), nextPay = op.pay ? structuredClone(PAY) : null;
   const had = { entries: new Set(STATE.entries.map(e => e.id)), docs: new Set(STATE.docs.map(d => d.id)), orders: new Set((STATE.orders || []).map(d => d.id)), recons: new Set((STATE.recons || []).map(d => d.id)), runs: new Set(PAY.runs.map(r => r.id)) };
   let detail;
-  try { detail = op.run(next, args || {}, nextPay); } catch (e) { if (!e.status) e.status = 400; throw e; }
+  try { detail = op.run(next, args || {}, nextPay, user); } catch (e) { if (!e.status) e.status = 400; throw e; }
   const now = new Date().toISOString();
   had.attach = new Set((STATE.attach || []).map(d => d.id)); had.assets = new Set((STATE.assets || []).map(d => d.id)); had.accruals = new Set((STATE.accruals || []).map(d => d.id));
   for (const t of ['entries', 'docs', 'orders', 'recons', 'attach', 'assets', 'accruals']) (next[t] || []).forEach(x => { if (!had[t].has(x.id)) { x.by = user.name; x.at = now; } });
@@ -391,8 +416,18 @@ const sha = t => crypto.createHash('sha256').update(t).digest('hex');
 const userCount = () => db.prepare('SELECT COUNT(*) c FROM users').get().c;
 const chatRate = new Map();
 const hasAcct = u => u.role === 'admin' || !!u.can_acct;
+const hasTeams = u => hasAcct(u) || !!u.can_teams;
+const TASK_OPS = new Set(['saveTask', 'setTaskStatus', 'deleteTask']);
+/* Teams logins may also create projects, quotations and job orders. They stay in the same books, so Accounting sees and converts them. */
+const TEAMS_OPS = new Set([...TASK_OPS, 'saveProject', 'saveOrder', 'setOrderStatus', 'followUpOrder']);
+function teamsCheck(s, name, a) {
+  const ok = k => k === 'quote' || k === 'jo', find = id => s.orders.find(x => x.id === str(id, 20));
+  if (name === 'saveOrder') { if (!ok(a.kind)) bad('Your login can create quotations and job orders only.'); if (a.id) { const o = find(a.id); if (!o || o.kind !== a.kind) bad('Order not found.'); } }
+  if (name === 'setOrderStatus') { const o = find(a.id); if (!o || !ok(o.kind)) bad('Your login can only change quotations and job orders.'); if (!['accepted', 'declined', 'done', 'cancelled'].includes(str(a.status, 12))) bad('That step needs Accounting access.'); }
+  if (name === 'followUpOrder') { const o = find(a.id); if (!o || o.kind !== 'quote' || str(a.to, 4) !== 'jo') bad('Your login can only create a job order from a quotation.'); }
+}
 const hasHr = u => u.role === 'admin' || !!u.can_hr || (!!u.can_payroll && u.role !== 'sales');
-const pub = u => ({ id: u.id, username: u.username, name: u.name, role: u.role, active: !!u.active, payroll: u.role === 'admin' || (!!u.can_payroll && u.role !== 'sales'), payrollFlag: !!u.can_payroll, acct: hasAcct(u), hr: hasHr(u), acctFlag: !!u.can_acct, hrFlag: !!u.can_hr, empId: u.emp_id || '' });
+const pub = u => ({ id: u.id, username: u.username, name: u.name, role: u.role, active: !!u.active, payroll: u.role === 'admin' || (!!u.can_payroll && u.role !== 'sales'), payrollFlag: !!u.can_payroll, acct: hasAcct(u), teams: hasTeams(u), teamsFlag: !!u.can_teams, hr: hasHr(u), acctFlag: !!u.can_acct, hrFlag: !!u.can_hr, empId: u.emp_id || '' });
 const allUsers = () => db.prepare('SELECT * FROM users ORDER BY id').all().map(pub);
 function validUsername(u) { if (!/^[A-Za-z0-9._@+-]{3,60}$/.test(u || '')) bad('Username must be 3 to 60 characters: letters, numbers and . _ @ + -'); return u; }
 function validPassword(p, username) { if (typeof p !== 'string' || p.length < 8 || p.length > 200) bad('Password must be at least 8 characters.'); if (!strongEnough(p, username)) bad('That password is too easy to guess. Use a longer one that is not a common word or your username.'); return p; }
@@ -515,6 +550,13 @@ async function api(req, res, pathname, query) {
     const r = db.prepare('SELECT data FROM emp_files WHERE id=?').get(efm[1]); if (!r) return send(res, 404, { error: 'File not found.' });
     res.writeHead(200, { 'Content-Type': meta.type, 'Content-Disposition': 'attachment; filename="' + meta.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '_') + '"', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'private, no-store' }); return res.end(Buffer.from(r.data, 'base64'));
   }
+  const pfm = /^\/api\/pettyfile\/(pc\d+)$/.exec(pathname);
+  if (pfm && method === 'GET') {
+    const c = STATE && (STATE.petty || []).find(x => x.id === pfm[1]);
+    if (!c || !c.receipt || !(user.role === 'admin' || hasAcct(user) || (user.emp_id && c.emp === user.emp_id))) return send(res, 404, { error: 'File not found.' });
+    const r = db.prepare('SELECT data FROM emp_files WHERE id=?').get(c.id); if (!r) return send(res, 404, { error: 'File not found.' });
+    res.writeHead(200, { 'Content-Type': c.receipt.type, 'Content-Disposition': 'inline; filename="' + c.receipt.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '_') + '"', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", 'Cache-Control': 'private, no-store' }); return res.end(Buffer.from(r.data, 'base64'));
+  }
   const im = /^\/api\/item-image\/([A-Za-z0-9]+)$/.exec(pathname);
   if (im && method === 'GET') {
     const r = db.prepare('SELECT data FROM item_images WHERE id=?').get(im[1]); if (!r) return send(res, 404, { error: 'No picture.' });
@@ -531,11 +573,11 @@ async function api(req, res, pathname, query) {
     const emp = user.emp_id && PAY && PAY.employees.find(e => e.id === user.emp_id);
     if (!emp) return send(res, 200, { linked: false });
     const sh = tk.shiftFor(PAY, emp), now = tk.nowLocal(sh.tz), from = tk.addDay(now.date, -75), me = emp.id;
-    const mini = { settings: { schedule: PAY.settings.schedule, factor: PAY.settings.factor, hoursPerDay: PAY.settings.hoursPerDay, shift: PAY.settings.shift }, employees: [{ id: emp.id, photoV: emp.photoV || 0, name: emp.name, no: emp.no, position: emp.position, status: emp.status, hired: emp.hired, rateType: emp.rateType, monthly: 0, daily: 0, leaveDays: emp.leaveDays, shift: emp.shift, docs: emp.docs || [], contact: emp.contact || {}, tin: emp.tin || '', sssNo: emp.sssNo || '', phicNo: emp.phicNo || '', hdmfNo: emp.hdmfNo || '' }],
+    const mini = { settings: { schedule: PAY.settings.schedule, factor: PAY.settings.factor, hoursPerDay: PAY.settings.hoursPerDay, shift: PAY.settings.shift }, employees: [{ id: emp.id, photoV: emp.photoV || 0, name: emp.name, no: emp.no, position: emp.position, status: emp.status, hired: emp.hired, rateType: emp.rateType, monthly: 0, daily: 0, leaveDays: emp.leaveDays, leaveCredits: emp.leaveCredits, type: emp.type, shift: emp.shift, docs: emp.docs || [], contact: emp.contact || {}, tin: emp.tin || '', sssNo: emp.sssNo || '', phicNo: emp.phicNo || '', hdmfNo: emp.hdmfNo || '' }],
       holidays: PAY.holidays.filter(h => h.date >= from), leaves: PAY.leaves.filter(l => l.emp === me && l.date >= from.slice(0, 4) + '-01-01'), dtr: PAY.dtr.filter(r => r.emp === me && r.date >= from), lreq: PAY.lreq.filter(q => q.emp === me).slice(-30), seq: {} };
     const bal = payroll.leaveBalances({ employees: [emp], leaves: PAY.leaves }, now.date.slice(0, 4))[0];
     const slips = PAY.runs.filter(r => r.status === 'posted' && (r.slips || []).some(x => x.empId === me)).slice(-24).reverse().map(r => ({ id: r.id, type: r.type, label: r.label, from: r.from, to: r.to, payDate: r.payDate, slips: r.slips.filter(x => x.empId === me) }));
-    return send(res, 200, { linked: true, now, shift: sh, clock: tk.clockCfg(PAY), payroll: mini, slips, balance: { credit: bal.credit, paid: bal.paid, unpaid: bal.unpaid, left: bal.left }, schedule: PAY.settings.schedule });
+    return send(res, 200, { linked: true, now, shift: sh, clock: tk.clockCfg(PAY), payroll: mini, slips, balance: { credit: bal.credit, paid: bal.paid, unpaid: bal.unpaid, left: bal.left, byType: bal.byType }, schedule: PAY.settings.schedule, petty: (STATE.petty || []).filter(c => c.emp === me).slice(-40).reverse(), pettyCats: core.PETTY_CATS.map(c => [c[0], c[1]]), vatRegistered: !!STATE.settings.vatRegistered });
   }
   if (pathname === '/api/payroll' && method === 'GET') {
     if (!canDo(user, 'payroll')) return send(res, 403, { error: 'You do not have payroll access.' });
@@ -624,7 +666,7 @@ async function api(req, res, pathname, query) {
     return send(res, 404, { error: 'Not found.' });
   }
   /* Names for the task owner choice: any login with Accounting, no roles or other details. */
-  if (pathname === '/api/people' && method === 'GET') { if (!hasAcct(user) && user.role !== 'admin') return send(res, 403, { error: 'Your login does not include Accounting.' }); return send(res, 200, { people: allUsers().filter(u => u.active && (u.acct || u.role === 'admin')).map(u => ({ username: u.username, name: u.name })) }); }
+  if (pathname === '/api/people' && method === 'GET') { if (!hasTeams(user) && user.role !== 'admin') return send(res, 403, { error: 'Your login does not include Accounting or Teams.' }); return send(res, 200, { people: allUsers().filter(u => u.active && (u.teams || u.role === 'admin')).map(u => ({ username: u.username, name: u.name })) }); }
 
   if (user.role !== 'admin') return send(res, 403, { error: 'Your role does not allow this.' });
 
@@ -634,10 +676,10 @@ async function api(req, res, pathname, query) {
     const username = validUsername(b.username), name = validName(b.name), pw = validPassword(b.password, b.username);
     if (!RANK.hasOwnProperty(b.role)) bad('Choose a role.');
     if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username)) bad('That username is taken.');
-    const acct = b.acct === false ? 0 : 1, hr = b.hr ? 1 : 0, emp = cleanEmpLink(b.empId, 0);
-    if (!acct && !hr && !(b.payroll)) bad('Give this person access to Accounting, HR, or both.');
-    db.prepare('INSERT INTO users(username,name,role,pw_hash,active,created_at,can_payroll,can_acct,can_hr,emp_id) VALUES(?,?,?,?,1,?,?,?,?,?)').run(username, name, b.role, hashPw(pw), new Date().toISOString(), b.payroll && b.role !== 'sales' ? 1 : 0, acct, hr, emp);
-    logAudit(user, 'addUser', username + ' (' + b.role + (b.payroll ? ', payroll' : '') + (acct ? '' : ', no accounting') + (hr ? ', hr' : '') + ')');
+    const acct = b.acct === false ? 0 : 1, hr = b.hr ? 1 : 0, tm = b.teams ? 1 : 0, emp = cleanEmpLink(b.empId, 0);
+    if (!acct && !hr && !tm && !(b.payroll)) bad('Give this person access to Accounting, HR, Teams, or a mix.');
+    db.prepare('INSERT INTO users(username,name,role,pw_hash,active,created_at,can_payroll,can_acct,can_hr,emp_id,can_teams) VALUES(?,?,?,?,1,?,?,?,?,?,?)').run(username, name, b.role, hashPw(pw), new Date().toISOString(), b.payroll && b.role !== 'sales' ? 1 : 0, acct, hr, emp, tm);
+    logAudit(user, 'addUser', username + ' (' + b.role + (b.payroll ? ', payroll' : '') + (acct ? '' : ', no accounting') + (hr ? ', hr' : '') + (tm ? ', teams' : '') + ')');
     return send(res, 200, { users: allUsers() });
   }
   const m = /^\/api\/users\/(\d+)$/.exec(pathname);
@@ -646,13 +688,13 @@ async function api(req, res, pathname, query) {
     const b = await readJson(req, 1e5); const notes = [];
     const role = b.role !== undefined ? b.role : t.role, active = b.active !== undefined ? (b.active ? 1 : 0) : t.active;
     let pay = b.payroll !== undefined ? (b.payroll ? 1 : 0) : t.can_payroll; if (role === 'sales') pay = 0;
-    const acct = b.acct !== undefined ? (b.acct ? 1 : 0) : t.can_acct, hr = b.hr !== undefined ? (b.hr ? 1 : 0) : t.can_hr, emp = b.empId !== undefined ? cleanEmpLink(b.empId, id) : t.emp_id;
-    if (!acct && !hr && !pay && role !== 'admin') bad('Give this person access to Accounting, HR, or both.');
+    const acct = b.acct !== undefined ? (b.acct ? 1 : 0) : t.can_acct, hr = b.hr !== undefined ? (b.hr ? 1 : 0) : t.can_hr, emp = b.empId !== undefined ? cleanEmpLink(b.empId, id) : t.emp_id, tm = b.teams !== undefined ? (b.teams ? 1 : 0) : t.can_teams;
+    if (!acct && !hr && !pay && !tm && role !== 'admin') bad('Give this person access to Accounting, HR, Teams, or a mix.');
     if (!RANK.hasOwnProperty(role)) bad('Choose a role.');
     if (t.role === 'admin' && t.active && (role !== 'admin' || !active) && activeAdmins() <= 1) bad('There must be at least one active admin.');
     if (b.name !== undefined) db.prepare('UPDATE users SET name=? WHERE id=?').run(validName(b.name), id);
-    db.prepare('UPDATE users SET role=?, active=?, can_payroll=?, can_acct=?, can_hr=?, emp_id=? WHERE id=?').run(role, active, pay, acct, hr, emp, id);
-    if (acct !== t.can_acct) notes.push(acct ? 'accounting on' : 'accounting off'); if (hr !== t.can_hr) notes.push(hr ? 'hr on' : 'hr off'); if (emp !== t.emp_id) notes.push('employee link ' + (emp || 'removed'));
+    db.prepare('UPDATE users SET role=?, active=?, can_payroll=?, can_acct=?, can_hr=?, emp_id=?, can_teams=? WHERE id=?').run(role, active, pay, acct, hr, emp, tm, id);
+    if (acct !== t.can_acct) notes.push(acct ? 'accounting on' : 'accounting off'); if (hr !== t.can_hr) notes.push(hr ? 'hr on' : 'hr off'); if (tm !== t.can_teams) notes.push(tm ? 'teams on' : 'teams off'); if (emp !== t.emp_id) notes.push('employee link ' + (emp || 'removed'));
     if (role !== t.role) notes.push('role ' + role); if (active !== t.active) notes.push(active ? 'reactivated' : 'deactivated'); if (pay !== t.can_payroll) notes.push(pay ? 'payroll access on' : 'payroll access off');
     if (b.password) { db.prepare('UPDATE users SET pw_hash=? WHERE id=?').run(hashPw(validPassword(b.password, t.username)), id); notes.push('password reset'); }
     if (!active || b.password || role !== t.role) db.prepare('DELETE FROM sessions WHERE user_id=?').run(id);

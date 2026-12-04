@@ -5,7 +5,7 @@ function yearEndAccrual() { const y = Number(today.slice(0, 4)); return { date: 
 function accrualForm() {
   const f = ui.ac, exps = S.accounts.filter(a => a.type === 'expense' && a.active !== false), liabs = S.accounts.filter(a => a.type === 'liability' && a.active !== false && !controlIds(S).includes(a.id));
   return `<form class="panel stack" data-form="accrual" novalidate><h2>New accrued expense</h2>
-    <p class="muted" style="margin:0">Use this for costs that belong to a period but have no bill yet, such as December electricity or an audit fee. It records the expense and the amount owed on the accrual date, then reverses on the date you choose so the real bill or payment later does not count twice.</p>
+    <p class="help muted" style="margin:0">For costs with no bill yet, like December electricity. Records the expense now and reverses it on the date you choose, so the real bill is not counted twice.</p>
     <div class="grid2">
       <label class="f" for="ac-desc">What is being accrued<input id="ac-desc" value="${esc(f.desc)}" data-bind="ac.desc" placeholder="Electricity for December" maxlength="120"></label>
       <label class="f" for="ac-party">Payee (optional)<input id="ac-party" list="dl-parties" value="${esc(f.party)}" data-bind="ac.party" autocomplete="off"></label>
@@ -27,7 +27,7 @@ const acChip = r => r.status === 'cancelled' ? '<span class="chip">Cancelled</sp
 function viewAccruals() {
   const list = (S.accruals || []).slice().sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no)), due = accrualsDueForReversal(S, today), rem = accrualReminders(S, today), pay = ui.acPay;
   const nm = id => { const a = acctById(S, id); return a ? a.code + ' · ' + a.name : ''; };
-  return `<div class="pagehead"><div><h1>Accruals</h1><p>Expenses that belong to a period before the bill arrives. Each one reverses on a date you set, and reminds you when the payment is coming up.</p></div>${can('staff') && !ui.ac ? '<div class="row"><button class="btn" data-act="newAccrual">New accrual</button></div>' : ''}</div>
+  return `<div class="pagehead"><div><h1>Accruals</h1><p class="help">Costs for a period before the bill arrives. Each reverses on the date you set.</p></div>${can('staff') && !ui.ac ? '<div class="row"><button class="btn" data-act="newAccrual">New accrual</button></div>' : ''}</div>
   ${due.length ? `<div class="banner"><p><b>${due.length} ${due.length === 1 ? 'accrual is' : 'accruals are'} ready to reverse.</b> Reversing posts the opposite entry on its reversal date, so the real bill can be recorded normally.</p>${can('staff') ? '<button class="btn sm" data-act="acReverseAll">Reverse all due</button>' : ''}</div>` : ''}
   ${rem.length ? `<div class="note"><b>Payments to prepare:</b> ${rem.map(x => esc(x.accrual.no) + ' ' + esc(x.accrual.desc) + ' ' + (x.overdue ? '(overdue since ' + fmtDate(x.accrual.due) + ')' : '(due ' + fmtDate(x.accrual.due) + ')')).join('; ')}</div>` : ''}
   ${ui.ac ? accrualForm() : ''}
@@ -36,7 +36,7 @@ function viewAccruals() {
     <td><div class="row" style="flex-wrap:wrap;justify-content:flex-end">${can('staff') && r.status === 'open' && !r.reversalId && r.reverseOn <= today ? `<button class="btn sm" data-act="acReverse" data-id="${r.id}">Reverse</button>` : ''}${can('staff') && r.status !== 'cancelled' && !r.settled ? `<button class="btn ghost sm" data-act="acPayAsk" data-id="${r.id}">Mark paid</button>` : ''}${can('admin') && r.status !== 'cancelled' && !r.reversalId ? `<button class="btn ghost sm" data-act="acCancel" data-id="${r.id}">Cancel</button>` : ''}</div>
     ${pay && pay.id === r.id ? `<form class="row" data-form="accrualPaid" novalidate style="margin-top:.5rem"><input type="date" aria-label="Date paid" value="${pay.date}" data-bind="acPay.date"><input aria-label="Bill or check number" placeholder="Bill or check no. (optional)" value="${esc(pay.ref)}" data-bind="acPay.ref"><button class="btn sm" type="submit">Save</button><button type="button" class="btn ghost sm" data-act="acPayClose">Cancel</button></form>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No accruals yet. Use New accrual for year-end expenses with no bill yet.</td></tr>'}
   </tbody></table></div></section>
-  <p class="muted small">When the real bill arrives, record it on Purchases as usual and then mark the accrual paid. The reversal keeps the expense from being counted twice. Reminders show here and on the Overview.</p>`;
+  <p class="help muted small">When the bill arrives, record it on Purchases, then mark the accrual paid.</p>`;
 }
 const ACR_ACTIONS = {
   newAccrual: () => { ui.err = ''; ui.ac = newAC(); render(); },

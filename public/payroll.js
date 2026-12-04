@@ -77,6 +77,23 @@ function cleanContact(c) {
   return out;
 }
 function saveMyInfo(P, empId, a) { const e = P.employees.find(x => x.id === empId); if (!e) throw new Error('Employee not found.'); e.contact = cleanContact(a); return e; }
+const EMP_TYPES = { fulltime: 'Full-time', parttime: 'Part-time', probationary: 'Probationary', contractual: 'Contractual', project: 'Project-based', casual: 'Casual / seasonal', contractor: 'Contractor / freelancer' };
+const PAID_LEAVE = ['vacation', 'sick', 'service', 'other'];
+function empType(e) { return EMP_TYPES[e.type] ? e.type : 'fulltime'; }
+function employeeHistory(P, id) {
+  const n = [];
+  if ((P.runs || []).some(r => (r.slips || []).some(x => x.empId === id))) n.push('pay runs');
+  if ((P.dtr || []).some(r => r.emp === id)) n.push('time records');
+  if ((P.leaves || []).some(l => l.emp === id)) n.push('leave entries');
+  if ((P.lreq || []).some(q => q.emp === id)) n.push('leave requests');
+  if ((P.loans || []).some(l => l.emp === id)) n.push('loans');
+  return n;
+}
+function deleteEmployee(P, id) {
+  const i = P.employees.findIndex(x => x.id === id); if (i < 0) throw new Error('Employee not found.');
+  const h = employeeHistory(P, id); if (h.length) throw new Error(P.employees[i].name + ' already has ' + h.join(', ') + ', so deleting would break those records. Set the status to Inactive instead.');
+  return P.employees.splice(i, 1)[0];
+}
 function saveEmployee(P, a) {
   const name = (a.name || '').trim(); if (!name) throw new Error('Enter the employee name.');
   const rateType = a.rateType === 'daily' ? 'daily' : 'monthly';
@@ -88,7 +105,13 @@ function saveEmployee(P, a) {
     allowance: Math.max(0, Math.round(Number(a.allowance) || 0)), deminimis: Math.max(0, Math.round(Number(a.deminimis) || 0)),
     tin: (a.tin || '').trim(), sssNo: (a.sssNo || '').trim(), phicNo: (a.phicNo || '').trim(), hdmfNo: (a.hdmfNo || '').trim(), hired: (a.hired || '').trim(), leaveDays: a.leaveDays === undefined || a.leaveDays === '' ? 5 : Math.max(0, Math.min(60, Math.round(Number(a.leaveDays) * 2) / 2 || 0)),
     sss: a.sss !== false, phic: a.phic !== false, hdmf: a.hdmf !== false, mwe: !!a.mwe, status: a.status === 'inactive' ? 'inactive' : 'active',
+    type: a.type === undefined || a.type === '' ? undefined : a.type,
   };
+  if (rec.type === undefined) delete rec.type; else if (!EMP_TYPES[rec.type]) throw new Error('Choose the employment type.');
+  if (a.leaveCredits && typeof a.leaveCredits === 'object') {
+    const lc = {}; PAID_LEAVE.forEach(k => { const v = a.leaveCredits[k]; lc[k] = v === undefined || v === '' ? 0 : Math.max(0, Math.min(60, Math.round(Number(v) * 2) / 2 || 0)); });
+    rec.leaveCredits = lc; rec.leaveDays = PAID_LEAVE.reduce((n, k) => n + lc[k], 0);
+  }
   if (rec.hired && !PC.validDate(rec.hired)) throw new Error('Enter a valid hire date.');
   if (a.contact) rec.contact = cleanContact(a.contact);
   if (a.id) { const e = P.employees.find(x => x.id === a.id); if (!e) throw new Error('Employee not found.'); Object.assign(e, rec); return e; }
@@ -98,7 +121,7 @@ function saveEmployee(P, a) {
 function importEmployees(P, table) {
   if (!Array.isArray(table) || table.length < 2) throw new Error('The file has no data rows. The first row must be the column headings.');
   if (table.length > 1001) throw new Error('That file has more than 1,000 rows. Split it into smaller files.');
-  const alias = { 'employee number': 'employee no', no: 'employee no', id: 'employee no', 'employee id': 'employee no', 'rate type': 'pay type', salary: 'rate', 'monthly salary': 'rate', 'daily rate': 'rate', 'monthly rate': 'rate', 'date hired': 'hire date', hired: 'hire date', 'start date': 'hire date', sss: 'sss no', 'sss number': 'sss no', philhealth: 'philhealth no', 'philhealth number': 'philhealth no', pagibig: 'pagibig no', 'pagibig number': 'pagibig no', hdmf: 'pagibig no', 'hdmf no': 'pagibig no', 'pag ibig no': 'pagibig no', 'position title': 'position', 'job title': 'position', 'employee name': 'name', 'full name': 'name', 'de minimis': 'deminimis' };
+  const alias = { 'type': 'employment type', 'employee type': 'employment type', 'employment status': 'employment type', 'employee number': 'employee no', no: 'employee no', id: 'employee no', 'employee id': 'employee no', 'rate type': 'pay type', salary: 'rate', 'monthly salary': 'rate', 'daily rate': 'rate', 'monthly rate': 'rate', 'date hired': 'hire date', hired: 'hire date', 'start date': 'hire date', sss: 'sss no', 'sss number': 'sss no', philhealth: 'philhealth no', 'philhealth number': 'philhealth no', pagibig: 'pagibig no', 'pagibig number': 'pagibig no', hdmf: 'pagibig no', 'hdmf no': 'pagibig no', 'pag ibig no': 'pagibig no', 'position title': 'position', 'job title': 'position', 'employee name': 'name', 'full name': 'name', 'de minimis': 'deminimis' };
   const head = table[0].map(h => String(h || '').trim().toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' '));
   const idx = {}; head.forEach((h, i) => { const k = alias[h] || h; if (!(k in idx)) idx[k] = i; });
   const miss = ['name', 'rate'].filter(n => !(n in idx)); if (miss.length) throw new Error('The file is missing the column' + (miss.length > 1 ? 's' : '') + ': ' + miss.map(m => m[0].toUpperCase() + m.slice(1)).join(', ') + '. Use the template for the exact headings.');
@@ -113,7 +136,9 @@ function importEmployees(P, table) {
     const al = PC.importMoney(get(r, 'allowance')); if (isNaN(al) || al < 0) return err(line, 'The allowance is not a valid amount.');
     const hd = get(r, 'hire date'), hired = hd ? PC.importDate(hd) : ''; if (hd && !hired) return err(line, 'The hire date "' + hd + '" is not valid. Use YYYY-MM-DD.');
     ty = ty || 'monthly';
-    try { saveEmployee(P, { name, no, position: get(r, 'position'), rateType: ty, monthly: ty === 'monthly' ? rate : 0, daily: ty === 'daily' ? rate : 0, allowance: al, hired, tin: get(r, 'tin'), sssNo: get(r, 'sss no'), phicNo: get(r, 'philhealth no'), hdmfNo: get(r, 'pagibig no') }); res.added++; } catch (e) { err(line, e.message); }
+    const tyRaw = get(r, 'employment type').toLowerCase().replace(/[^a-z]/g, ''); let etype = '';
+    if (tyRaw) { etype = Object.keys(EMP_TYPES).find(k => k === tyRaw || EMP_TYPES[k].toLowerCase().replace(/[^a-z]/g, '') === tyRaw || (tyRaw === 'regular' && k === 'fulltime') || (tyRaw === 'freelancer' && k === 'contractor') || (tyRaw === 'seasonal' && k === 'casual')); if (!etype) return err(line, 'Employment type "' + get(r, 'employment type') + '" is not one of: ' + Object.values(EMP_TYPES).join(', ') + '.'); }
+    try { saveEmployee(P, { type: etype, name, no, position: get(r, 'position'), rateType: ty, monthly: ty === 'monthly' ? rate : 0, daily: ty === 'daily' ? rate : 0, allowance: al, hired, tin: get(r, 'tin'), sssNo: get(r, 'sss no'), phicNo: get(r, 'philhealth no'), hdmfNo: get(r, 'pagibig no') }); res.added++; } catch (e) { err(line, e.message); }
   });
   res.errors.sort((a, b) => a.row - b.row); return res;
 }
@@ -261,7 +286,8 @@ function leaveBalances(P, year) {
     const mine = (P.leaves || []).filter(l => l.emp === e.id && l.date.slice(0, 4) === String(year));
     const paid = mine.filter(l => l.type !== 'unpaid').reduce((n, l) => n + l.days, 0), unpaid = mine.filter(l => l.type === 'unpaid').reduce((n, l) => n + l.days, 0);
     const credit = leaveEntitlement(e), left = credit - paid;
-    return { emp: e, credit, paid, unpaid, left, cash: Math.max(0, pr(dailyRate(e, PAY_DEFAULTS) * left)) };
+    const byType = PAID_LEAVE.map(k => { const u = mine.filter(l => l.type === k).reduce((n, l) => n + l.days, 0); if (!e.leaveCredits) return { type: k, credit: null, used: u, left: null }; const c = e.leaveCredits[k] || 0; return { type: k, credit: c, used: u, left: c - u }; });
+    return { emp: e, credit, paid, unpaid, left, byType, cash: Math.max(0, pr(dailyRate(e, PAY_DEFAULTS) * left)) };
   });
 }
 function saveLeave(P, a) {
@@ -269,7 +295,8 @@ function saveLeave(P, a) {
   const e = P.employees.find(x => x.id === a.emp); if (!e) throw new Error('Choose an employee.');
   if (!PC.validDate(a.date)) throw new Error('Enter a valid date.'); if (!LEAVE_TYPES[a.type]) throw new Error('Choose the type of leave.');
   const days = Number(a.days); if (!(days > 0) || days > 30 || Math.abs(days * 2 - Math.round(days * 2)) > 1e-9) throw new Error('Days must be in halves, from 0.5 to 30.');
-  if (a.type !== 'unpaid') { const bal = leaveBalances(P, a.date.slice(0, 4)).find(r => r.emp.id === e.id); if (days > bal.left + 1e-9) throw new Error(e.name + ' has only ' + bal.left + ' day(s) of leave credit left in ' + a.date.slice(0, 4) + '.'); }
+  if (a.type !== 'unpaid') { const bal = leaveBalances(P, a.date.slice(0, 4)).find(r => r.emp.id === e.id); if (days > bal.left + 1e-9) throw new Error(e.name + ' has only ' + bal.left + ' day(s) of leave credit left in ' + a.date.slice(0, 4) + '.');
+    const bt = bal.byType && bal.byType.find(x => x.type === a.type); if (bt && bt.left !== null && days > bt.left + 1e-9) throw new Error(e.name + ' has only ' + bt.left + ' day(s) of ' + LEAVE_TYPES[a.type].toLowerCase() + ' left in ' + a.date.slice(0, 4) + '.'); }
   P.seq.leave++; const l = { id: 'l' + P.seq.leave, emp: e.id, date: a.date, days, type: a.type, note: (a.note || '').trim().slice(0, 150) }; P.leaves.push(l); return l;
 }
 function deleteLeave(P, id) { const i = (P.leaves || []).findIndex(l => l.id === id); if (i < 0) throw new Error('Leave entry not found.'); return P.leaves.splice(i, 1)[0]; }
@@ -314,4 +341,4 @@ function buildExamplePayroll(s, today) {
   return P;
 }
 
-if (typeof module !== 'undefined') module.exports = { saveMyInfo, cleanContact, importEmployees, PAY_DEFAULTS, THIRTEENTH_EXEMPT, newPayroll, sssMonthly, phicMonthly, hdmfMonthly, whtOn, monthlyEq, dailyRate, computeSlip, computeThirteenth, ytdBasic, saveEmployee, saveSettings, runTotals, postRun, payRun, voidRun, LOAN_KINDS, loanDue, saveLoan, cancelLoan, remittances, buildExamplePayroll, HOLIDAY_TYPES, saveHoliday, deleteHoliday, starterHolidays, loadStarterHolidays, holidaysIn, LEAVE_TYPES, leaveEntitlement, leaveBalances, saveLeave, deleteLeave, unpaidLeaveDays, ANNUAL_TAX, annualTax, annualize };
+if (typeof module !== 'undefined') module.exports = { EMP_TYPES, PAID_LEAVE, empType, employeeHistory, deleteEmployee, saveMyInfo, cleanContact, importEmployees, PAY_DEFAULTS, THIRTEENTH_EXEMPT, newPayroll, sssMonthly, phicMonthly, hdmfMonthly, whtOn, monthlyEq, dailyRate, computeSlip, computeThirteenth, ytdBasic, saveEmployee, saveSettings, runTotals, postRun, payRun, voidRun, LOAN_KINDS, loanDue, saveLoan, cancelLoan, remittances, buildExamplePayroll, HOLIDAY_TYPES, saveHoliday, deleteHoliday, starterHolidays, loadStarterHolidays, holidaysIn, LEAVE_TYPES, leaveEntitlement, leaveBalances, saveLeave, deleteLeave, unpaidLeaveDays, ANNUAL_TAX, annualTax, annualize };

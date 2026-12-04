@@ -23,7 +23,7 @@ function goliveItems() {
 function goliveHTML() {
   const items = goliveItems(), done = items.filter(i => i.ok === true).length, total = items.filter(i => i.ok !== null).length;
   return `<section class="panel stack"><div class="row" style="justify-content:space-between"><h2>Go-live checklist</h2><span class="chip ${done === total ? 'good' : 'warn'}">${done} of ${total} ready</span></div>
-    <p class="muted small" style="margin:0">Go through this before the team starts using the system for real. Anything marked "To do" is worth fixing first.</p>
+    <p class="help muted small" style="margin:0">Check this before real use. Fix anything marked "To do" first.</p>
     ${items.map(i => `<div class="row" style="flex-wrap:nowrap;align-items:flex-start;border-bottom:1px solid var(--rule);padding-bottom:8px"><span class="chip ${i.ok === true ? 'good' : i.ok === false ? 'warn' : ''}" style="flex:none;min-width:58px;text-align:center">${i.ok === true ? 'Ready' : i.ok === false ? 'To do' : '…'}</span><div style="min-width:0"><b>${esc(i.title)}</b><div class="muted small">${esc(i.detail)}</div></div></div>`).join('')}
     <div class="row"><button class="btn ghost sm" data-act="recheckGl">Check again</button></div></section>`;
 }

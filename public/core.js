@@ -44,18 +44,60 @@ const DEFAULT_ACCOUNTS = [
 const DEFAULT_CODES = {
   bank: '1020', ar: '1100', ap: '2000', inventory: '1200', inputVat: '1300', cwt: '1310', outputVat: '2100', ewt: '2120', deposits: '2020',
   cogs: '5000', adjust: '5300', empAdvances: '1110', whtComp: '2130', salariesPayable: '2200', sss: '2210', phic: '2220', hdmf: '2230', empLoans: '2240',
-  salaries: '6000', allowances: '6010', thirteenth: '6020', erContrib: '6030', capital: '3000',
+  pettyCash: '1010', salaries: '6000', allowances: '6010', thirteenth: '6020', erContrib: '6030', capital: '3000',
 };
+const ATC_CODES = [['WC158', 'Goods by top withholding agents, corporation (1%)'], ['WI158', 'Goods by top withholding agents, individual (1%)'], ['WC160', 'Services by top withholding agents, corporation (2%)'], ['WI160', 'Services by top withholding agents, individual (2%)'], ['WC157', 'Services, government payor, corporation (2%)'], ['WI157', 'Services, government payor, individual (2%)'], ['WC640', 'Goods, government payor, corporation (1%)'], ['WI640', 'Goods, government payor, individual (1%)'], ['WC120', 'Contractors, corporation (2%)'], ['WI120', 'Contractors, individual (2%)'], ['WC100', 'Rentals, corporation (5%)'], ['WI100', 'Rentals, individual (5%)'], ['WI010', 'Professional fees, individual, income up to 3M (5%)'], ['WI011', 'Professional fees, individual, over 3M (10%)'], ['WC010', 'Professional fees, corporation, up to 720K (10%)'], ['WC011', 'Professional fees, corporation, over 720K (15%)'], ['WI050', 'Management and technical consultants, individual (5%)'], ['WC050', 'Management and technical consultants, corporation (10%)']];
 const EWT_PRESETS = [[0, 'None'], [1, '1% goods'], [2, '2% services'], [5, '5% rent (also individual professionals)'], [10, '10% professional'], [15, '15% professional (firm)']];
 
+/* ---- Petty cash: employees submit claims with a receipt; accounting approves and the money comes out of the Petty Cash Fund ---- */
+const PETTY_CATS = [['supplies', 'Office supplies', '6300'], ['transport', 'Transportation and delivery', '6600'], ['meals', 'Meals and representation', '6410'], ['comm', 'Load, internet and communication', '6200'], ['repairs', 'Repairs and maintenance', '6820'], ['other', 'Other', '6900']];
+function pettyAcct(s) { const a = acctByCode(s, s.settings.defaults.pettyCash || '1010'); if (!a) throw new Error('The Petty Cash Fund account (1010) is missing from the chart of accounts.'); return a; }
+const pesos = c => '₱' + (c / 100).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function pettyFund(s) { const a = acctByCode(s, s.settings.defaults.pettyCash || '1010'); return a ? natBalance(a, totalsByAccount(s)[a.id]) : 0; }
+function replenishPetty(s, p) {
+  if (!validDate(p.date)) throw new Error('Enter a valid date.');
+  const amt = Math.round(Number(p.amount) || 0); if (!(amt > 0)) throw new Error('Enter the amount to put into the fund.');
+  const from = acctById(s, p.from), pc = pettyAcct(s); if (!from || from.type !== 'asset' || from.id === pc.id || controlIds(s).includes(from.id)) throw new Error('Choose the cash or bank account the money comes from.');
+  return postEntry(s, { date: p.date, memo: (p.memo || '').trim() || 'Petty cash fund replenishment', ref: (p.ref || '').trim(), lines: [{ acct: pc.id, debit: amt, credit: 0 }, { acct: from.id, debit: 0, credit: amt }], source: 'petty' });
+}
+function submitPetty(s, c) {
+  s.petty = s.petty || []; if (!validDate(c.date)) throw new Error('Enter the date on the receipt.');
+  const vendor = String(c.vendor || '').trim().slice(0, 120); if (!vendor) throw new Error('Enter the store or person you paid.');
+  const desc = String(c.desc || '').trim().slice(0, 200); if (!desc) throw new Error('Say what it was for.');
+  const amt = Math.round(Number(c.amount) || 0); if (!(amt > 0) || amt > 5000000) throw new Error('Enter the amount on the receipt (up to ₱50,000).');
+  const cat = PETTY_CATS.find(x => x[0] === c.cat); if (!cat) throw new Error('Choose what kind of expense it is.');
+  if (c.date > new Date(Date.now() + 864e5).toISOString().slice(0, 10)) throw new Error('The receipt date cannot be in the future.');
+  s.seq.petty = (s.seq.petty || 0) + 1;
+  const x = { id: 'pc' + s.seq.petty, no: 'PC-' + String(s.seq.petty).padStart(4, '0'), emp: c.emp, empName: c.empName, date: c.date, vendor, desc, cat: cat[0], amount: amt, vat: !!c.vat, receipt: c.receipt || null, status: 'pending', at: c.at || '' };
+  s.petty.push(x); return x;
+}
+function cancelPetty(s, id, emp) {
+  const i = (s.petty || []).findIndex(x => x.id === id); if (i < 0 || (emp && s.petty[i].emp !== emp)) throw new Error('Claim not found.');
+  if (s.petty[i].status !== 'pending') throw new Error('Only a claim that is still waiting can be withdrawn.'); return s.petty.splice(i, 1)[0];
+}
+function decidePetty(s, d) {
+  const x = (s.petty || []).find(c => c.id === d.id); if (!x) throw new Error('Claim not found.');
+  if (x.status !== 'pending') throw new Error(x.no + ' was already ' + x.status + '.');
+  const dateOk = validDate(d.date) ? d.date : null;
+  if (d.decision === 'reject') { const why = String(d.note || '').trim().slice(0, 200); if (!why) throw new Error('Say why it is rejected so the employee knows.'); x.status = 'rejected'; x.note = why; x.decidedBy = d.by || ''; x.decidedOn = dateOk || d.today || ''; return x; }
+  if (!dateOk) throw new Error('Enter the date to post it.');
+  const ex = acctById(s, d.account); if (!ex || ex.type !== 'expense') throw new Error('Choose the expense account.');
+  const fund = pettyFund(s); if (x.amount > fund) throw new Error('The petty cash fund has only ' + pesos(fund) + ', and this claim is ' + pesos(x.amount) + '. Replenish the fund first.');
+  const lines = [], useVat = !!d.vat && s.settings.vatRegistered; let net = x.amount, vat = 0;
+  if (useVat) { net = Math.round(x.amount / (1 + s.settings.vatRate / 100)); vat = x.amount - net; }
+  lines.push({ acct: ex.id, debit: net, credit: 0 }); if (vat) lines.push({ acct: dAcct(s, 'inputVat').id, debit: vat, credit: 0 });
+  lines.push({ acct: pettyAcct(s).id, debit: 0, credit: x.amount });
+  const e = postEntry(s, { date: dateOk, memo: 'Petty cash: ' + x.vendor + ', ' + x.desc + ' (' + x.empName + ')', ref: x.no, project: (d.project || '').trim(), lines, source: 'petty' });
+  x.status = 'approved'; x.account = ex.id; x.vatAmt = vat; x.entryId = e.id; x.entryNo = e.no; x.decidedBy = d.by || ''; x.decidedOn = dateOk; x.note = String(d.note || '').trim().slice(0, 200); return x;
+}
 function newState(opts) {
   opts = opts || {};
   const accounts = DEFAULT_ACCOUNTS.map(([code, name, type], i) => ({ id: 'a' + (i + 1), code, name, type, active: true }));
   return {
     v: 2, example: false,
     settings: { name: opts.name || 'TCN Interior Solution, Inc.', tin: '', address: '', currency: opts.currency || 'PHP', vatRegistered: true, vatRate: 12, defaults: Object.assign({}, DEFAULT_CODES), lockDate: '', prefixes: Object.assign({}, DEFAULT_PREFIXES), budgets: {} },
-    accounts, entries: [], docs: [], parties: [], items: [], moves: [], orders: [], recons: [], warehouses: [{ id: 'w1', name: 'Main warehouse', active: true }], attach: [], costCenters: [], projects: [], tasks: [], recurring: [], assets: [], accruals: [],
-    seq: { acct: accounts.length, je: 0, inv: 0, bill: 0, doc: 0, ent: 0, party: 0, item: 0, move: 0, order: 0, quote: 0, po: 0, dr: 0, cn: 0, scn: 0, recon: 0, wh: 1, attach: 0, cc: 0, proj: 0, task: 0, rec: 0, fa: 0, acr: 0 },
+    accounts, entries: [], docs: [], parties: [], items: [], moves: [], orders: [], recons: [], warehouses: [{ id: 'w1', name: 'Main warehouse', active: true }], attach: [], costCenters: [], projects: [], tasks: [], recurring: [], assets: [], accruals: [], petty: [],
+    seq: { acct: accounts.length, je: 0, inv: 0, bill: 0, doc: 0, ent: 0, party: 0, item: 0, move: 0, order: 0, quote: 0, po: 0, dr: 0, cn: 0, scn: 0, recon: 0, wh: 1, attach: 0, cc: 0, proj: 0, task: 0, rec: 0, fa: 0, acr: 0, petty: 0 },
   };
 }
 
@@ -412,6 +454,7 @@ function createDoc(s, p) {
     vatMode: p.vatMode === 'inclusive' ? 'inclusive' : 'exclusive', vatAdj: c.vatAdj === 'auto' ? undefined : c.vatAdj, vatPct: c.vatPct === null ? undefined : c.vatPct, vatAmt: c.vatAmt === null ? undefined : c.vatAmt, lines: c.lines, vatable: c.vatable, zero: c.zero, exempt: c.exempt, vat: c.vat, total: c.total,
     ewtRate: c.ewtRate, ewt: c.ewt, paid: 0, void: false, entryId: null, payments: [],
   };
+  if (c.ewt > 0 && /^[A-Z]{2}\d{3}$/.test(String(p.atc || '').trim().toUpperCase())) doc.atc = String(p.atc).trim().toUpperCase();
   if (wh !== DEFAULT_WH) doc.wh = wh;
   if (!inv && (p.poNo || '').trim()) doc.poNo = String(p.poNo).trim().slice(0, 40);
   if (rep) { doc.replaces = rep.number; rep.replacedBy = num; }
@@ -565,7 +608,7 @@ function vatSummary(s, from, to) {
 }
 function withholdingSchedules(s, from, to) {
   const inR = x => (!from || x >= from) && (!to || x <= to);
-  const ewt = s.docs.filter(d => d.kind === 'bill' && !d.void && d.ewt > 0 && inR(d.date)).sort((a, b) => a.date.localeCompare(b.date)).map(d => ({ date: d.date, party: d.party, tin: d.tin, number: d.number, base: d.vatable + d.zero + d.exempt, rate: d.ewtRate, amount: d.ewt }));
+  const ewt = s.docs.filter(d => d.kind === 'bill' && !d.void && d.ewt > 0 && inR(d.date)).sort((a, b) => a.date.localeCompare(b.date)).map(d => ({ date: d.date, party: d.party, tin: d.tin, number: d.number, base: d.vatable + d.zero + d.exempt, rate: d.ewtRate, atc: d.atc || '', amount: d.ewt }));
   s.docs.filter(d => d.kind === 'bill' && !d.void).forEach(d => (d.credits || []).forEach(k => { if (k.ewt > 0 && inR(k.date)) ewt.push({ date: k.date, party: d.party, tin: d.tin, number: k.no + ' (credit to ' + d.number + ')', base: -(k.vatable + k.zero + k.exempt), rate: d.ewtRate, amount: -k.ewt }); }));
   ewt.sort((a, b) => a.date.localeCompare(b.date));
   const cwt = [];
@@ -1538,6 +1581,6 @@ function importRows(s, kind, table) {
   return res;
 }
 
-if (typeof module !== 'undefined') module.exports = { TASK_STATUS, TASK_PRIORITY, saveTask, setTaskStatus, deleteTask, projectTasks, partyJournal, zipFiles, importMoney, importDate, followUpOrder, TYPES, TYPE_LABEL, NORMAL, EWT_PRESETS, DEFAULT_CODES, rnd, q3, toCents, isoDate, addDays, validDate, daysBetween, newState, acctByCode, acctById, acctLabel, dAcct, controlIds, expenseGroup, validateLines, manualEntryCheck, postEntry, reverseEntry, addAccount, ensureParty, saveParty, stockOf, issueCost, saveItem, adjustStock, calcDoc, docBalance, docStatus, createDoc, recordPayment, receiveDeposit, voidDoc, openBalance, totalsByAccount, natBalance, trialBalance, incomeStatement, balanceSheet, ledgerFor, vatSummary, withholdingSchedules, aging, stockValuation, stockCard, projectProfit, projectNames, integrity, buildExample, DEFAULT_PREFIXES, prefixOf, setLockDate, setNumbering, lowStock, setBudget, budgetReport, projectStatement, cashAccountIds, cashFlow, priorRange, incomeCompare, monthRanges, monthlyTax, slsp, certs2307, isSale, nextNo, createCredit, saveOrder, setOrderStatus, checkCc, ccName, saveCostCenter, costCenterReport, PROJECT_STATUS, saveProject, projectList, projectDetail, dashboard, filingReminders, convertOrder, progressBill, whList, whName, resolveWh, whStock, whBreakdown, parseTracking, cleanTracking, trackedStock, trackHistory, saveWarehouse, transferStock, DEFAULT_WH, deliveredQty, createDelivery, landedCost, clearedKeys, bankLines, reconBalance, saveRecon, deleteRecon, IMPORT_KINDS, importRows, partyHistory, itemHistory, cleanPhone, cleanEmail, CURRENCIES, fxAccts, saveAccrual, reverseAccrual, settleAccrual, cancelAccrual, accrualsDueForReversal, accrualReminders };
+if (typeof module !== 'undefined') module.exports = { PETTY_CATS, pettyFund, replenishPetty, submitPetty, cancelPetty, decidePetty, ATC_CODES, TASK_STATUS, TASK_PRIORITY, saveTask, setTaskStatus, deleteTask, projectTasks, partyJournal, zipFiles, importMoney, importDate, followUpOrder, TYPES, TYPE_LABEL, NORMAL, EWT_PRESETS, DEFAULT_CODES, rnd, q3, toCents, isoDate, addDays, validDate, daysBetween, newState, acctByCode, acctById, acctLabel, dAcct, controlIds, expenseGroup, validateLines, manualEntryCheck, postEntry, reverseEntry, addAccount, ensureParty, saveParty, stockOf, issueCost, saveItem, adjustStock, calcDoc, docBalance, docStatus, createDoc, recordPayment, receiveDeposit, voidDoc, openBalance, totalsByAccount, natBalance, trialBalance, incomeStatement, balanceSheet, ledgerFor, vatSummary, withholdingSchedules, aging, stockValuation, stockCard, projectProfit, projectNames, integrity, buildExample, DEFAULT_PREFIXES, prefixOf, setLockDate, setNumbering, lowStock, setBudget, budgetReport, projectStatement, cashAccountIds, cashFlow, priorRange, incomeCompare, monthRanges, monthlyTax, slsp, certs2307, isSale, nextNo, createCredit, saveOrder, setOrderStatus, checkCc, ccName, saveCostCenter, costCenterReport, PROJECT_STATUS, saveProject, projectList, projectDetail, dashboard, filingReminders, convertOrder, progressBill, whList, whName, resolveWh, whStock, whBreakdown, parseTracking, cleanTracking, trackedStock, trackHistory, saveWarehouse, transferStock, DEFAULT_WH, deliveredQty, createDelivery, landedCost, clearedKeys, bankLines, reconBalance, saveRecon, deleteRecon, IMPORT_KINDS, importRows, partyHistory, itemHistory, cleanPhone, cleanEmail, CURRENCIES, fxAccts, saveAccrual, reverseAccrual, settleAccrual, cancelAccrual, accrualsDueForReversal, accrualReminders };
 if (typeof module !== 'undefined') Object.assign(module.exports, { statementOfAccount, RECUR_EVERY, nextOccurrence, saveRecurring, deleteRecurring, recurringDue, runRecurring, reclassify });
 if (typeof module !== 'undefined') Object.assign(module.exports, { ASSET_LIFE, ymOf, ymIdx, ymAdd, monthEnd, ymLabel, assetMonthAmount, assetAccum, saveAsset, deleteAsset, pendingDepreciation, runDepreciation, undoDepreciation, disposeAsset, assetRegister, depreciationSchedule });

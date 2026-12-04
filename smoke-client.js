@@ -48,7 +48,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   const opts = await pg.$$eval('#df-it0 option', o => o.map(x => x.value)); await pg.selectOption('#df-it0', opts[1]); await pg.fill('#df-q0', '2');
   await pg.click('[data-form=doc] button[type=submit]'); await wait(500); assert((await pg.textContent('#view')).includes('Test Client'), 'invoice saved');
   // projects and cost centers
-  await pg.click('nav.side a[href="#projects"]'); await wait(200); assert((await pg.textContent('#view')).includes('Everything for each job'), 'projects list');
+  await pg.click('nav.side a[href="#projects"]'); await wait(200); assert((await pg.textContent('#view')).includes('for each job'), 'projects list');
   await pg.click('[data-act=openProj]'); await wait(200); let pv = await pg.textContent('#view'); assert(pv.includes('Invoiced') && pv.includes('Supplier bills') && pv.includes('Profit'), 'project detail figures');
   for (const k of ['sales', 'purchases', 'costs', 'stock', 'cc', 'files']) { await pg.click('[data-act=ptTab][data-k=' + k + ']'); await wait(80); }
   await pg.click('[data-act=ptTab][data-k=all]'); assert((await pg.$$('#view tbody tr')).length > 2, 'project timeline rows');

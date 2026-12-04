@@ -1,6 +1,6 @@
 /* ===== Project tracker: tasks per project as a list, a board and a Gantt timeline ===== */
 ui.tk = { proj: '', view: 'list', form: null, askDel: false, done: true }; ui.people = [];
-const tkCan = () => isSales() || can('staff');
+const tkCan = () => isSales() || can('staff') || (!!ME.teams && !ME.acct);
 const TK_ORDER = ['todo', 'doing', 'review', 'done'];
 const TK_CLASS = { todo: '', doing: 'acc', review: 'warn', done: 'good' };
 const TK_PRI_CLASS = { low: '', normal: '', high: 'bad' };
@@ -104,7 +104,7 @@ function viewTracker() {
   const k = ui.tk, projects = (S.projects || []).slice().sort((a, b) => (a.status === 'active' ? 0 : 1) - (b.status === 'active' ? 0 : 1) || a.name.localeCompare(b.name));
   if (k.proj && !tkProject(k.proj)) k.proj = '';
   const p = k.proj ? tkProject(k.proj) : null, r = p ? projectTasks(S, p.id) : null, edit = tkCan();
-  const head = `<div class="pagehead"><div><h1>Project tracker</h1><p>Plan the work behind each job: tasks, owners, due dates and a timeline.</p></div></div>
+  const head = `<div class="pagehead"><div><h1>Project tracker</h1><p class="help">Tasks, owners, due dates and timeline for each job.</p></div></div>
     <div class="row"><label class="f" for="tk-proj" style="min-width:240px;max-width:420px;flex:1"><select id="tk-proj" aria-label="Project" data-bind="tk.proj" data-change="tkProj"><option value="">All projects and my tasks</option>${projects.map(x => `<option value="${x.id}" ${k.proj === x.id ? 'selected' : ''}>${esc(x.name)}${x.status !== 'active' ? ' (' + esc(PROJECT_STATUS[x.status] || x.status) + ')' : ''}</option>`).join('')}</select></label></div>`;
   if (!p) return head + trackerOverview();
   return head + `<section class="panel stack"><div class="row" style="justify-content:space-between"><div><b>${esc(p.name)}</b> ${pStatusChip(p.status)}<div class="muted small">${[p.customer && 'Customer: ' + esc(p.customer), p.manager && 'Lead: ' + esc(p.manager)].filter(Boolean).join(' · ') || 'No customer set'}</div></div>
