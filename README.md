@@ -162,3 +162,47 @@ Explanations are hidden by default. Click the **?** next to a page title to show
 - **Accounting** sees the waiting claims on the same page, opens the receipt, then **Approve** (choose the expense account, date and project; input VAT is split out if ticked) or **Reject** (a reason is required). Approving posts Dr expense (and Input VAT) / Cr Petty Cash Fund. Rejected claims post nothing.
 - Receipts are stored with the data and included in backups. An employee with petty cash claims cannot be deleted.
 - There is no badge yet for waiting claims; the count shows on the Petty cash page.
+
+## Fixes in v2.8.1
+
+- **Teams pages stay in Teams.** Projects, Quotations and Job orders opened from the Teams tile no longer jump to the Accounting tile for people who have both. In Teams they use the simple project, quotation and job order screens. The data is the same as in Accounting, which keeps its own full pages.
+- **Employee petty cash** no longer jumps to Accounting for people who have both tiles.
+- **Time in and out** now says what it could not capture. If location or photo is switched on but the browser blocked it, the confirmation says so. My time also shows whether location and photo are asked for. Both need a secure (https) address and the person's permission in their browser. Switch them on under HR and payroll, Time settings.
+- **Message alerts.** A new message shows a pop-up and plays a short sound while the app is open, wherever you are in it. On the Messages page, **Turn on alerts** adds browser and phone notifications when the app is in the background, and **Sound** switches the beep on or off. An installed app also shows the unread count on its icon where the phone allows it. Alerts arrive within about 10 seconds while the app is open and within about a minute in the background. They do not arrive once the app is fully closed.
+
+## Push alerts and My to do (v2.9)
+**Alerts when the app is closed.** On the Messages page each person taps **Turn on alerts** once per device. New messages, and tasks assigned to them, then arrive as phone or desktop notifications even when Simply… AS is not open. Tapping one opens the right conversation.
+- Needs the site on **https** (Narra provides this). On iPhone the app must first be added to the Home Screen (Share → Add to Home Screen), iOS 16.4 or later.
+- The server must be able to reach the browsers' push services (Google, Mozilla, Apple, Microsoft) over outbound https.
+- The signing keys (VAPID) are created automatically the first time and kept in the database, so they survive redeploys as long as the data folder does. The VAPID subject is the app's own address, never anyone's email.
+- Subscriptions the push service reports as gone are removed automatically. Signing out turns alerts off for that device.
+- Implemented with Node's built-in crypto only (RFC 8291 encryption, RFC 8292 signing). `node push-test.js` checks it against a mock push service.
+
+**My to do.** Tasks assigned to the signed-in person show on their Overview (Accounting), on My time (Employee) and at the top of the Sales page for sales logins. Overdue first, then due date. They can tap Start or the circle to mark done; that is the only task change a non-staff person can make (`myTaskStatus`), and only on their own tasks.
+
+## Liquid Metal look (v3.0)
+New look based on the TCN mark's red (`#b4302b`): red metal for the main buttons, the active menu item, the logo and the first Overview figure; silver rims on cards; steel-grey dark mode and silvery light mode; Sora headings and Inter text (figures stay in IBM Plex Mono so columns line up). Layout and features are unchanged. It is CSS only: the block at the end of `public/style.css` ("v3.0 Liquid Metal look") and the font link in `index.html`. To go back to the old look, delete that block and restore the IBM Plex font link. The dark/light switch in the header still works, and print layouts (2307, payslips) are unaffected.
+
+### v3.1: Overview, Time in and To do follow the concept screens
+- **Overview:** four big figures (Cash and bank in red metal, Customers owe you, You owe suppliers, VAT), Stock and Net income as a second row, then My to do beside a five-month Money in and out chart, then the existing alerts, a Recent documents table and the Collect and pay next / Latest entries lists.
+- **Time in:** company time in large type, a round metal button that shows the next action (Time in, then Time out, then Done today), chips showing whether location and selfie are asked, and the other action as a small button below. The To do list moved below it.
+- **Phone:** the Employee area has a tab bar along the bottom (My time, My payslips, Leave, Petty cash, My information) and To do items are cards with larger Start buttons.
+
+### v3.2: one navigation pattern on phones
+Every area (Accounting, HR, Employee, Teams) now uses the same bottom bar on a phone. Areas with five pages or fewer show them all (Employee, Teams, HR); Accounting shows Overview, Sales, Purchases and Journal plus **More**, which opens the full menu as a sheet above the bar. The old "Menu" button at the top is gone on phones. Desktop keeps the side menu. Code: `barRender()` in `app-main.js`, `#bbar` in `index.html`, the "Phone navigation" block in `style.css`.
+
+## v3.3 License card
+
+- A **License** tile appears on the tiles page for administrators and for viewers with accounting access (owners and auditors). Staff, Sales, HR-only and Employee logins do not see it.
+- It opens an interactive 3D metal card for the Simply… AS perpetual license for TCN: move the pointer over it to catch the light, drag or tap it to turn it over, or use Flip card. Arrow keys also turn it. Built with CSS 3D only, no library.
+- The license details (licensee, number, issue date, version, what it covers) are the `LICENSE` block at the top of `public/app-license.js`. Edit that block if any detail changes.
+- New test: `license-ui-test.js`.
+
+### v3.3.1: one chart style
+
+- Every graph now uses the red metal and steel look: the Overview "Money in and out" and "Last six months" bars (one shared `pairBars` helper), the project progress bars, and the timeline bars. The timeline keeps a colour per status, with In progress in red metal.
+
+### v3.3.2: liquid metal app icon
+
+- The app icon (home screen, install prompt, notifications, browser tab) is now the red metal TCN mark instead of flat red. New files: `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`, `favicon.svg`. The service worker cache name moved to `tcn-shell-v3` so the new icon is picked up.
+- Phones that already installed the app may keep the old icon until it is removed and added again (see section 24 of the guide).

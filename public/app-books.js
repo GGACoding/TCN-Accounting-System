@@ -9,6 +9,32 @@ function exampleBanner() {
   ${!can('admin') ? '' : c ? `<div class="row"><button class="btn danger sm" data-act="doClear">Yes, erase everything</button><button class="btn ghost sm" data-act="cancel">Keep it</button></div>` : `<button class="btn sm" data-act="askClear">Clear sample data</button>`}</div>`;
 }
 
+function moneyMonths() {
+  const [y, m] = today.split('-').map(Number), out = [];
+  for (let i = 4; i >= 0; i--) {
+    const d = new Date(y, m - 1 - i, 1), ym = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'), last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    const r = incomeStatement(S, ym + '-01', ym + '-' + String(last).padStart(2, '0'));
+    out.push({ l: d.toLocaleString('en', { month: 'short' }), inn: r.totalRevenue, out: r.totalExpenses });
+  }
+  return out;
+}
+/* One bar-chart style for the whole app: red metal "in" bar beside a steel "out" bar per period. items: [{l, a, b, tip}] */
+function pairBars(items, aria) {
+  const mx = Math.max(1, ...items.map(x => Math.max(x.a, x.b))), h = v => Math.max(v ? 3 : 0, Math.round(Math.max(0, v) / mx * 100));
+  return `<div class="bars" role="img" aria-label="${esc(aria)}">${items.map(x => `<div class="bcol" title="${esc(x.tip)}"><div class="bar in" style="height:${h(x.a)}%"></div><div class="bar out" style="height:${h(x.b)}%"></div></div>`).join('')}</div>
+    <div class="blabels">${items.map(x => `<span>${esc(x.l)}</span>`).join('')}</div>`;
+}
+function moneyCard() {
+  const ms = moneyMonths(), mx = Math.max(1, ...ms.map(x => Math.max(x.inn, x.out)));
+  const any = ms.some(x => x.inn || x.out), h = v => Math.max(v ? 3 : 0, Math.round(v / mx * 100));
+  return `<section class="panel stack moneycard" aria-label="Money in and out"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Money in and out</h2><span class="legend small muted"><i class="dot in"></i>In <i class="dot out"></i>Out</span></div>
+    ${any ? `${pairBars(ms.map(x => ({ l: x.l, a: x.inn, b: x.out, tip: x.l + ': in ' + money(x.inn) + ', out ' + money(x.out) })), 'Revenue and expenses for the last five months')}<div class="small muted">Revenue in and expenses out, by month.</div>` : '<div class="empty">Nothing posted in the last five months.</div>'}</section>`;
+}
+function recentDocsPanel() {
+  const rows = S.docs.filter(d => !d.void && (d.kind === 'invoice' || d.kind === 'bill')).sort((a, b) => b.date.localeCompare(a.date) || String(b.number).localeCompare(String(a.number), undefined, { numeric: true })).slice(0, 6);
+  return `<section class="panel stack" aria-label="Recent documents"><div class="row" style="justify-content:space-between"><h2>Recent documents</h2>${can('staff') ? `<div class="row"><button class="btn ghost sm" data-act="quick" data-k="invoice">New invoice</button><button class="btn sm" data-act="quick" data-k="bill">New bill</button></div>` : ''}</div>
+    ${rows.length ? `<div class="tblbox"><table style="min-width:520px"><thead><tr><th>No.</th><th>Customer or supplier</th><th>Status</th><th class="num">Total</th></tr></thead><tbody>${rows.map(d => `<tr><td><b>${esc(d.number)}</b></td><td style="overflow-wrap:anywhere">${esc(d.party)}<div class="muted small">${fmtDate(d.date)}</div></td><td>${statusChip(d)}</td><td class="num">${num(d.total)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No invoices or bills yet.</div>'}</section>`;
+}
 function viewOverview() {
   const D = dashboard(S, today); const T = totalsByAccount(S);
   const cash = cashAccounts().reduce((n, a) => n + natBalance(a, T[a.id]), 0);
@@ -20,20 +46,25 @@ function viewOverview() {
   const stock = stockValuation(S, today).total;
   const due = S.docs.filter(d => !d.void && docBalance(d) > 0).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999')).slice(0, 6);
   const recent = S.entries.slice().sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id, undefined, { numeric: true })).slice(0, 6);
+  const openBills = S.docs.filter(d => d.kind === 'bill' && !d.void && docBalance(d) > 0).length;
   return `<div class="pagehead"><div><h1>${greeting()}</h1><p>Here is where ${esc(S.settings.name)} stands as of ${fmtDate(today)}.</p></div></div>
   ${S.example ? exampleBanner() : ''}
+  <section class="kpis kpis4" aria-label="Key figures">
+    <div class="kpi hero"><div class="kbody"><div class="label">Cash and bank</div><div class="v">${money(cash)}</div><div class="s">Across all bank and cash accounts</div></div></div>
+    <div class="kpi"><div class="kbody"><div class="label">Customers owe you</div><div class="v">${money(ar)}</div><div class="s ${overdue ? 'warnt' : ''}">${overdue ? money(overdue) + ' overdue' : 'Nothing overdue'}</div></div></div>
+    <div class="kpi"><div class="kbody"><div class="label">You owe suppliers</div><div class="v">${money(ap)}</div><div class="s">${openBills} open bill${openBills === 1 ? '' : 's'}</div></div></div>
+    <div class="kpi"><div class="kbody"><div class="label">${vs.net >= 0 ? 'VAT payable' : 'VAT excess'}, this quarter</div><div class="v">${money(Math.abs(vs.net))}</div><div class="s">Output ${money(vs.out.vat)} less input ${money(vs.inp.vat)}</div></div></div>
+  </section>
+  <section class="kpis kpis2" aria-label="More figures">
+    <div class="kpi"><div class="kbody"><div class="label">Stock on hand</div><div class="v">${money(stock)}</div><div class="s">${S.items.filter(i => i.active).length} items at cost</div></div></div>
+    <div class="kpi"><div class="kbody"><div class="label">Net income, year to date</div><div class="v">${money(ytd.net)}</div><div class="s">Revenue ${money(ytd.totalRevenue)}</div></div></div>
+  </section>
+  <div class="duo">${todoCard()}${moneyCard()}</div>
   ${can('staff') ? `<section class="quick" aria-label="Quick actions"><button class="btn" data-act="quick" data-k="invoice">New invoice</button><button class="btn ghost" data-act="quick" data-k="bill">New bill</button><button class="btn ghost" data-act="quick" data-k="dep">Receive down payment</button><button class="btn ghost" data-act="quick" data-k="item">New item</button><button class="btn ghost" data-act="quick" data-k="entry">Journal entry</button>${canPayroll() ? '<button class="btn ghost" data-act="quick" data-k="run">Run payroll</button>' : ''}</section>` : ''}
   ${dashAlerts(D)}
   ${S.settings.lockDate ? `<div class="small muted">Books are closed through ${fmtDate(S.settings.lockDate)}.</div>` : ''}
-  <section class="kpis" aria-label="Key figures">
-    <div class="kpi t-good"><span class="kico">${icon('cash')}</span><div class="kbody"><div class="label">Cash and bank</div><div class="v">${money(cash)}</div><div class="s">Across all bank and cash accounts</div></div></div>
-    <div class="kpi t-info"><span class="kico">${icon('inbox')}</span><div class="kbody"><div class="label">Customers owe you</div><div class="v">${money(ar)}</div><div class="s">${overdue ? money(overdue) + ' overdue' : 'Nothing overdue'}</div></div></div>
-    <div class="kpi t-warn"><span class="kico">${icon('outbox')}</span><div class="kbody"><div class="label">You owe suppliers</div><div class="v">${money(ap)}</div><div class="s">${S.docs.filter(d => d.kind === 'bill' && !d.void && docBalance(d) > 0).length} open bills</div></div></div>
-    <div class="kpi t-info"><span class="kico">${icon('box')}</span><div class="kbody"><div class="label">Stock on hand</div><div class="v">${money(stock)}</div><div class="s">${S.items.filter(i => i.active).length} items at cost</div></div></div>
-    <div class="kpi t-good"><span class="kico">${icon('trend')}</span><div class="kbody"><div class="label">Net income, year to date</div><div class="v">${money(ytd.net)}</div><div class="s">Revenue ${money(ytd.totalRevenue)}</div></div></div>
-    <div class="kpi t-warn"><span class="kico">${icon('percent')}</span><div class="kbody"><div class="label">${vs.net >= 0 ? 'VAT payable' : 'VAT excess'}, this quarter</div><div class="v">${money(Math.abs(vs.net))}</div><div class="s">Output ${money(vs.out.vat)} less input ${money(vs.inp.vat)}</div></div></div>
-  </section>
   ${dashPanels(D)}
+  ${recentDocsPanel()}
   <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
     <section class="panel stack"><h2>Collect and pay next</h2>
       ${due.length ? due.map(d => `<div class="row" style="justify-content:space-between;flex-wrap:nowrap;border-bottom:1px solid var(--rule);padding-bottom:8px">

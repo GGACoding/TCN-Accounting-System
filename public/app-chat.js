@@ -8,10 +8,59 @@ const chatDay = ms => new Date(ms).toLocaleDateString('en-PH', { weekday: 'long'
 const chatIni = n => esc((n || '?').replace(/[^\p{L}\s]/gu, '').trim().split(/\s+/).map(x => x[0]).slice(0, 2).join('').toUpperCase());
 const chatCur = () => (ui.chat.sum ? ui.chat.sum.channels.find(c => c.id === ui.chat.open) : null);
 
+
+/* ---- Alerts for new messages: a pop-up in the app, a short sound, and a browser or phone notification when allowed ---- */
+const NOTE = { sound: (() => { try { return localStorage.getItem('tcn-note-sound') !== '0'; } catch (e) { return true; } })(), ctx: null };
+const noteState = () => ('Notification' in window ? Notification.permission : 'unsupported');
+const PUSH_OK = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const b64uBytes = s => { const b = atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+const bytesB64u = a => btoa(String.fromCharCode(...new Uint8Array(a))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+/* Register this browser for alerts that arrive even when the app is closed. ask = show the permission prompt (needs a tap). */
+async function pushSync(ask) {
+  if (!PUSH_OK() || !ME) return false;
+  try {
+    if (Notification.permission !== 'granted') { if (!ask) return false; if (await Notification.requestPermission() !== 'granted') return false; }
+    const reg = await navigator.serviceWorker.ready, { key } = await api('GET', '/api/push/key');
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && sub.options && sub.options.applicationServerKey && bytesB64u(sub.options.applicationServerKey) !== key) { await sub.unsubscribe(); sub = null; }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(key) });
+    await api('POST', '/api/push/subscribe', { subscription: sub.toJSON() }); return true;
+  } catch (e) { return false; }
+}
+/* On sign out, this device stops receiving this person's alerts. */
+async function pushDrop() { try { if (!PUSH_OK()) return; const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription(); if (sub) await api('POST', '/api/push/unsubscribe', { endpoint: sub.endpoint }); } catch (e) { /* signing out must not fail because of alerts */ } }
+function chatBeep() {
+  if (!NOTE.sound) return;
+  try {
+    const A = window.AudioContext || window.webkitAudioContext; if (!A) return; const c = NOTE.ctx = NOTE.ctx || new A(); if (c.state === 'suspended') c.resume();
+    const o = c.createOscillator(), g = c.createGain(), t0 = c.currentTime; o.type = 'sine'; o.frequency.setValueAtTime(880, t0); o.frequency.setValueAtTime(1175, t0 + 0.12);
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.18, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35); o.connect(g); g.connect(c.destination); o.start(t0); o.stop(t0 + 0.4);
+  } catch (e) { /* sound is optional */ }
+}
+function msgToast(id, title, body) {
+  let t = document.getElementById('msgtoast'); if (!t) { t = document.createElement('button'); t.id = 'msgtoast'; t.type = 'button'; t.className = 'msgtoast'; document.body.appendChild(t); }
+  t.dataset.act = 'chatNoteOpen'; t.dataset.id = id; t.setAttribute('aria-live', 'polite'); t.innerHTML = '<b>' + esc(title) + '</b><span>' + esc(body) + '</span>';
+  t.classList.add('show'); clearTimeout(msgToast.t); msgToast.t = setTimeout(() => t.classList.remove('show'), 8000);
+}
+function chatNotify(sum, prev) {
+  if (!prev) return;
+  const viewing = ui.area === 'chat' && ui.tab === 'chat' && !document.hidden;
+  const fresh = sum.channels.filter(ch => { const p = prev.channels.find(x => x.id === ch.id); return ch.unread > (p ? p.unread : 0) && ch.last && ch.last.by !== 'You' && !(viewing && ch.id === ui.chat.open); });
+  if (!fresh.length) return;
+  const ch = fresh[0], title = ch.kind === 'dm' ? ch.name : ch.name, body = (ch.kind === 'dm' ? '' : ch.last.by + ': ') + ch.last.text + (fresh.length > 1 ? '  (+' + (fresh.length - 1) + ' more chat' + (fresh.length > 2 ? 's' : '') + ')' : '');
+  chatBeep();
+  if (!document.hidden) msgToast(ch.id, title, body);
+  if (noteState() === 'granted' && (document.hidden || !viewing)) {
+    const opts = { body, tag: 'tcn-chat-' + ch.id, icon: '/icon-192.png', badge: '/icon-192.png', data: { channel: ch.id } };
+    const fallback = () => { try { new Notification(title, opts); } catch (e) { /* not allowed here */ } };
+    if (navigator.serviceWorker && navigator.serviceWorker.ready) navigator.serviceWorker.ready.then(r => r.showNotification(title, opts)).catch(fallback); else fallback();
+  }
+}
+
 async function chatLoad(full) {
   if (!ME || CHAT_BUSY) return; CHAT_BUSY = true;
   try {
-    const c = ui.chat, sum = await api('GET', '/api/chat'); const before = c.sum ? c.sum.unread : -1; c.sum = sum; c.loaded = true;
+    const c = ui.chat, sum = await api('GET', '/api/chat'); const before = c.sum ? c.sum.unread : -1, prevSum = c.sum; c.sum = sum; c.loaded = true; chatNotify(sum, prevSum);
     let changed = before !== sum.unread || full;
     if (c.open && ui.tab === 'chat' && ui.area === 'chat') {
       if (!sum.channels.some(x => x.id === c.open)) { c.open = null; c.msgs = []; c.lastId = 0; changed = true; }
@@ -30,6 +79,7 @@ function chatPaint() {
     else if (!editing()) render();
   } else if (ME && !editing() && !formOpen()) render();
   document.title = (chatUnread() ? '(' + chatUnread() + ') ' : '') + document.title.replace(/^\(\d+\) /, '');
+  try { if (navigator.setAppBadge) { if (chatUnread()) navigator.setAppBadge(chatUnread()); else navigator.clearAppBadge(); } } catch (e) { /* badge is optional */ }
 }
 function chatListHTML() {
   const c = ui.chat, chs = c.sum ? c.sum.channels : [], row = x => `<button type="button" class="chat-row ${x.id === c.open ? 'on' : ''}" data-act="chatOpen" data-id="${esc(x.id)}"><span class="avatar sm ${x.kind === 'dm' ? '' : 'grp'}" aria-hidden="true">${x.kind === 'dm' ? chatIni(x.name) : icon('people')}</span><span class="chat-meta"><b>${esc(x.name)}</b><span class="small muted">${x.last ? esc(x.last.by + ': ' + x.last.text) : (x.kind === 'dm' ? 'Say hello' : 'No messages yet')}</span></span>${x.unread ? `<span class="badge">${x.unread}</span>` : ''}</button>`;
@@ -57,19 +107,29 @@ function chatGroupForm() {
     <div class="row"><button class="btn" type="submit">${g.id ? 'Save group' : 'Create group'}</button><button type="button" class="btn ghost" data-act="chatNgClose">Cancel</button>
       ${g.id ? (g.askDel ? '<span class="small">Delete this group and all its messages?</span><button type="button" class="btn danger sm" data-act="chatGroupDelete">Delete</button><button type="button" class="btn ghost sm" data-act="chatNoDelete">Keep</button>' : '<button type="button" class="btn ghost sm" data-act="chatAskDelete">Delete group</button>') : ''}</div></form>`;
 }
+function chatAlertBtns() {
+  const s = noteState(), snd = `<button class="btn ghost sm" data-act="chatSound" aria-pressed="${NOTE.sound}">Sound ${NOTE.sound ? 'on' : 'off'}</button>`;
+  if (s === 'granted') return snd + '<span class="chip good">Alerts on</span>';
+  if (s === 'denied') return snd + '<span class="muted small" style="max-width:240px">Alerts are blocked. Allow notifications for this site in your browser settings.</span>';
+  if (s === 'unsupported') return snd;
+  return snd + '<button class="btn ghost sm" data-act="chatAlerts">Turn on alerts</button>';
+}
 function viewChat() {
   const c = ui.chat; if (!c.loaded) { chatLoad(true); return '<div class="pagehead"><div><h1>Messages</h1></div></div><div class="empty">Loading…</div>'; }
   if (c.ng) return `<div class="pagehead"><div><h1>Messages</h1><p class="help">Message anyone with a login, or start a group.</p></div></div>${chatGroupForm()}`;
   const x = chatCur();
-  return `<div class="pagehead"><div><h1>Messages</h1><p class="help">Message anyone with a login, or start a group.</p></div><div class="row"><button class="btn ghost" data-act="chatNewGroup">New group</button><button class="btn ghost" data-act="chatLeave">Back to the app</button></div></div>
+  return `<div class="pagehead"><div><h1>Messages</h1><p class="help">Message anyone with a login, or start a group.</p></div><div class="row">${chatAlertBtns()}<button class="btn ghost" data-act="chatNewGroup">New group</button><button class="btn ghost" data-act="chatLeave">Back to the app</button></div></div>
   <div class="chat ${x ? 'has-open' : ''}"><nav class="chat-list" id="chat-list" aria-label="Conversations">${chatListHTML()}</nav>
     <section class="chat-thread" aria-label="Conversation">${x ? `<div class="chat-head" id="chat-head">${chatHeadHTML()}</div><div class="chat-msgs" id="chat-msgs" role="log" aria-live="polite">${chatMsgsHTML()}</div>
       <form class="chat-form" data-form="chatsend" novalidate>${c.task ? `<div class="chat-attach small"><span>${icon('list')} Task: ${esc(c.task.title)}</span><button type="button" class="btn ghost sm" data-act="chatTaskClear" aria-label="Remove task">&times;</button></div>` : ''}${c.err ? `<div class="err" role="alert">${esc(c.err)}</div>` : ''}
         <div class="row" style="flex-wrap:nowrap"><input id="chat-text" value="${esc(c.draft)}" data-bind="chat.draft" maxlength="2000" autocomplete="off" placeholder="Write a message" aria-label="Message" style="flex:1;min-width:0"><button class="btn" type="submit">Send</button></div></form>` : '<div class="chat-empty muted">Choose a person or group to start.</div>'}</section></div>`;
 }
 const CHAT_ACTIONS = {
+  chatAlerts: async () => { let ok = false; try { ok = PUSH_OK() ? await pushSync(true) : (await Notification.requestPermission()) === 'granted'; } catch (e) { /* shown below */ } render(); toast(ok ? 'Alerts are on' : noteState() === 'denied' ? 'Alerts are blocked in your browser settings' : 'Alerts could not be turned on here'); },
+  chatSound: () => { NOTE.sound = !NOTE.sound; try { localStorage.setItem('tcn-note-sound', NOTE.sound ? '1' : '0'); } catch (e) { /* ignore */ } if (NOTE.sound) chatBeep(); render(); },
+  chatNoteOpen: b => { const id = b.dataset.id, t = document.getElementById('msgtoast'); if (t) t.classList.remove('show'); ACTIONS.openChat(); ACTIONS.chatOpen({ dataset: { id } }); },
   openChat: () => { ui.chat.from = ui.area || 'acct'; if (ui.chat.from === 'chat') ui.chat.from = 'acct'; ui.area = 'chat'; ui.tab = 'chat'; ui.menu = false; resetUi(); ui.chat.ng = null; ui.chat.err = ''; ui.chat.loaded = false; render(); window.scrollTo(0, 0); },
-  chatLeave: () => { const back = ui.chat.from; ui.area = areasOf().includes(back) ? back : (areasOf()[0] || 'acct'); if (areasOf().length > 1 && !areasOf().includes(back)) ui.area = null; ui.tab = ''; ui.chat.open = null; resetUi(); render(); },
+  chatLeave: () => { const back = ui.chat.from; ui.area = areasOf().includes(back) ? back : (areasOf()[0] || 'acct'); if (gateOn() && !areasOf().includes(back)) ui.area = null; ui.tab = ''; ui.chat.open = null; resetUi(); render(); },
   chatOpen: b => { const c = ui.chat; c.open = b.dataset.id; c.msgs = []; c.lastId = 0; c.err = ''; const x = chatCur(); render(); chatLoad(true).then(() => { const m = document.getElementById('chat-msgs'); if (m) m.scrollTop = m.scrollHeight; const t = document.getElementById('chat-text'); if (t && !matchMedia('(max-width:700px)').matches) t.focus(); }); },
   chatClose: () => { ui.chat.open = null; ui.chat.msgs = []; ui.chat.task = null; render(); },
   chatTask: b => { if (ME.acct) { ui.area = 'teams'; ui.tab = 'tracker'; resetUi(); render(); } },
@@ -102,6 +162,6 @@ const CHAT_FORMS = {
     catch (e) { ui.chat.err = e.message; render(); }
   },
 };
-/* Check for new messages: every 4 seconds while the Messages page is open, otherwise every 20 seconds for the badge. */
+/* Check for new messages: every 4 seconds on the Messages page, every 8 seconds elsewhere, every 32 seconds when the tab is in the background. */
 let CHAT_TICK = 0;
-setInterval(() => { if (!ME || document.hidden) return; CHAT_TICK++; if (ui.area === 'chat' ? true : CHAT_TICK % 5 === 0) chatLoad(false); }, 4000);
+setInterval(() => { if (!ME) return; CHAT_TICK++; const every = document.hidden ? 8 : ui.area === 'chat' ? 1 : 2; if (CHAT_TICK % every === 0) chatLoad(false); }, 4000);

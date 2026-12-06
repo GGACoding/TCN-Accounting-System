@@ -6,7 +6,7 @@ const RANK = { viewer: 0, sales: 0, staff: 1, admin: 2 };
 const ROLE_LABEL = { viewer: 'Viewer', sales: 'Sales', staff: 'Staff', admin: 'Admin' };
 const isSales = () => !!ME && ME.role === 'sales';
 /* "Lite" logins use the cut-down books: Sales, or Teams-only (no Accounting). They work with quotations, job orders and projects. */
-const isLite = () => !!ME && (ME.role === 'sales' || (!!ME.teams && !ME.acct && ME.role !== 'admin'));
+const isLite = () => !!ME && (ME.role === 'sales' || (!!ME.teams && !ME.acct && ME.role !== 'admin') || (typeof ui !== 'undefined' && ui.area === 'teams'));
 const canQuote = () => isLite() || can('staff');
 const canJob = () => (!!ME && ME.role !== 'sales' && isLite()) || can('staff');
 function goSales(sub) { if (ui.area === 'teams') go(sub === 'jorders' ? 'jobs' : 'quotes'); else { go('sales'); ui.sub.sales = sub; } }
@@ -30,6 +30,8 @@ async function op(name, args, msg) {
 }
 
 const ICONS = {
+  more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+  pin: '<path d="M12 21s7-6.2 7-11a7 7 0 0 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>', camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>', sales: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h5"/>', buy: '<path d="M3 5h3l2 11h10l2-8H7"/><circle cx="10" cy="20" r="1.2"/><circle cx="17" cy="20" r="1.2"/>',
   flag: '<path d="M5 21V4"/><path d="M5 4h12l-2 4 2 4H5"/>', box: '<path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/>', people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6"/><path d="M16 5.2a3.2 3.2 0 010 6M18 14.3c2 .7 3.5 2.6 3.5 5.2"/>',
   book: '<path d="M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3z"/><path d="M5 17a3 3 0 013-3h11"/>', list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',

@@ -1,0 +1,22 @@
+/* "My to do" on the Overview and My time. Run with NODE_PATH=<playwright> node todo-ui-test.js */
+const { spawn } = require('node:child_process'); const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path'); const assert = require('node:assert');
+const { chromium } = require('playwright'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tcn-t-')); const PORT = 3496;
+const srv = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT, DATA_DIR: dir, HOST: '127.0.0.1', SAMPLE_MODE: '1' }, stdio: 'pipe' });
+const wait = ms => new Promise(r => setTimeout(r, ms)); const errs = [];
+(async () => { await wait(1500); const br = await chromium.launch();
+  const mk = async u => { const ctx = await br.newContext({ viewport: { width: 1200, height: 800 } }); const pg = await ctx.newPage(); pg.on('pageerror', e => errs.push(u + ': ' + e.message)); await pg.goto('http://localhost:' + PORT + '/'); await pg.waitForSelector('[data-act=fillSample]'); await pg.click(`[data-act=fillSample][data-u=${u}]`); await pg.click('[data-form=login] button[type=submit]'); await wait(1600); return pg; };
+  const area = async (pg, k) => { const g = await pg.$(`[data-act=chooseArea][data-k=${k}]`); if (g) { await g.click(); await wait(900); } };
+  const adm = await mk('admin');
+  const info = await adm.evaluate(async () => { const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'tcn' }; const st = (await (await fetch('/api/state')).json()).state; const op = (name, args) => fetch('/api/op', { method: 'POST', headers: H, body: JSON.stringify({ op: name, args }) }).then(r => r.status);
+    const pj = st.projects[0].id; const r = []; r.push(await op('saveTask', { projectId: pj, title: 'Send revised quotation', assignee: 'sales', due: '2020-01-05', priority: 'high' })); r.push(await op('saveTask', { projectId: pj, title: 'Order the veneer samples', assignee: 'sales' })); r.push(await op('saveTask', { projectId: pj, title: 'Return the site keys', assignee: 'employee' })); return r; });
+  assert(info.every(x => x === 200), 'tasks assigned ' + info);
+  const sa = await mk('sales'); await area(sa, 'acct'); await wait(500);
+  let t = await sa.textContent('#view'); assert(/My to do/.test(t) && /Send revised quotation/.test(t) && /Order the veneer samples/.test(t), 'sales sees the to do list: ' + t.slice(0, 300));
+  assert(!/Return the site keys/.test(t), 'only their own tasks');
+  assert(t.indexOf('Send revised quotation') < t.indexOf('Order the veneer samples'), 'overdue first'); assert(/Overdue/.test(t), 'overdue chip');
+  await sa.click('[data-act=todoStatus][data-s=doing]'); await wait(900); t = await sa.textContent('#view'); assert(/Send revised quotation/.test(t), 'started task stays listed');
+  await sa.click('[data-act=todoStatus][data-s=done]'); await wait(900); t = await sa.textContent('#view'); assert(!/Send revised quotation/.test(t) && /Order the veneer samples/.test(t), 'done task leaves the list');
+  const em = await mk('employee'); await area(em, 'emp'); t = await em.textContent('#view'); assert(/My to do/.test(t) && /Return the site keys/.test(t) && !/veneer/.test(t), 'employee sees theirs on My time: ' + t.slice(0, 200));
+  await em.click('[data-act=todoStatus][data-s=done]'); await wait(1000); t = await em.textContent('#view'); assert(!/Return the site keys/.test(t), 'employee finishes it');
+  await br.close(); srv.kill(); console.log('todo ui:', errs.length ? 'ERRORS ' + errs.join(' | ') : 'ok'); process.exit(errs.length ? 1 : 0);
+})().catch(e => { console.error('FAIL', e.message); srv.kill(); process.exit(1); });

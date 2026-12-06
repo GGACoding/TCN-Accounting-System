@@ -24,8 +24,8 @@ function viewAuth() {
 }
 
 const VIEWS = {
-  bank: viewBank, quotes: () => viewOrders('quote'), jobs: () => viewOrders('jo'), projects: viewProjects, tracker: viewTracker, find: viewFind, recurring: viewRecurring, assets: viewAssets, import: viewImport, accruals: viewAccruals, overview: viewOverview, sales: () => viewDocs('invoice'), purchases: () => viewDocs('bill'), inventory: viewInventory, payroll: viewPayroll,
-  chat: viewChat, petty: viewPetty, mypetty: viewMyPetty, mytime: viewMyTime, myslips: viewMySlips, myleave: viewMyLeave, myinfo: viewMyInfo, timerec: viewTimeRec, approvals: viewApprovals, timeset: viewTimeSet, journal: viewJournal, ledger: viewLedger, accounts: viewAccounts, contacts: viewContacts, reports: viewReports, team: viewTeam, setup: viewSetup,
+  bank: viewBank, quotes: () => viewOrders('quote'), jobs: () => viewOrders('jo'), projects: viewProjects, tracker: viewTracker, find: viewFind, recurring: viewRecurring, assets: viewAssets, import: viewImport, accruals: viewAccruals, overview: viewOverview, sales: () => (isSales() ? todoCard() : '') + viewDocs('invoice'), purchases: () => viewDocs('bill'), inventory: viewInventory, payroll: viewPayroll,
+  license: viewLicense, chat: viewChat, petty: viewPetty, mypetty: viewMyPetty, mytime: viewMyTime, myslips: viewMySlips, myleave: viewMyLeave, myinfo: viewMyInfo, timerec: viewTimeRec, approvals: viewApprovals, timeset: viewTimeSet, journal: viewJournal, ledger: viewLedger, accounts: viewAccounts, contacts: viewContacts, reports: viewReports, team: viewTeam, setup: viewSetup,
 };
 
 function computeTabs() {
@@ -33,6 +33,7 @@ function computeTabs() {
   if (ui.area === 'emp') { TABS = NAV_EMP.flatMap(g => g[1]); return; }
   if (ui.area === 'teams') { TABS = NAV_TEAMS.flatMap(g => g[1]); return; }
   if (ui.area === 'chat') { TABS = NAV_CHAT.flatMap(g => g[1]); return; }
+  if (ui.area === 'license') { TABS = canLicense() ? NAV_LICENSE.flatMap(g => g[1]) : []; return; }
   TABS = isSales() ? TABS_ALL.filter(([k]) => k === 'sales' || k === 'projects') : TABS_ALL.filter(([k]) => ((k !== 'team' && k !== 'import') || can('admin')) && (k !== 'payroll' || canPayroll())); }
 
 /* ---- Help: explanatory text carries class "help" and shows only when the ? button next to the page title is on ---- */
@@ -43,24 +44,35 @@ function applyHelp(view) {
   const b = document.createElement('button'); b.type = 'button'; b.className = 'helpbtn'; b.dataset.act = 'toggleHelp'; b.textContent = '?'; b.setAttribute('aria-label', 'Show or hide help for this page'); b.setAttribute('aria-pressed', String(!!ui.help)); b.title = 'Help';
   h1.appendChild(b);
 }
+const BAR_PICK = { acct: ['overview', 'sales', 'purchases', 'journal'] };
+const BAR_SHORT = { myslips: 'Payslips', myleave: 'Leave', myinfo: 'Info', mypetty: 'Petty cash', projects: 'Projects', timerec: 'Time records' };
+function barRender(ok) {
+  const bar = document.getElementById('bbar'); if (!bar) return;
+  const all = ME && ui.area ? NAV_BY_AREA[ui.area]().flatMap(g => g[1]).filter(i => ok.has(i[0])) : [];
+  if (all.length < 2) { bar.innerHTML = ''; bar.hidden = true; return; }
+  let pick = all, more = false;
+  if (all.length > 5) { const pref = (BAR_PICK[ui.area] || []).map(k => all.find(i => i[0] === k)).filter(Boolean); pick = (pref.length ? pref : all).slice(0, 4); more = true; }
+  bar.hidden = false;
+  bar.innerHTML = pick.map(([k, l, ic]) => `<a href="#${k}" ${k === ui.tab ? 'aria-current="page"' : ''}>${icon(ic)}<span>${esc(BAR_SHORT[k] || l)}</span></a>`).join('') + (more ? `<button type="button" data-act="menu" aria-expanded="${ui.menu}" ${ui.menu || !pick.some(i => i[0] === ui.tab) ? 'aria-current="true"' : ''}>${icon('more')}<span>More</span></button>` : '');
+}
 function render() {
   const view = document.getElementById('view'), tabs = document.getElementById('tabs'), health = document.getElementById('health'), biz = document.getElementById('bizname');
   const ae = document.activeElement; const keep = ae && ae.id && view.contains(ae) ? { id: ae.id, s: ae.selectionStart, e: ae.selectionEnd } : null;
   const sy = window.scrollY;
   if (!ME) {
-    tabs.innerHTML = ''; tabs.classList.remove('open'); health.innerHTML = themeBtn(); biz.textContent = '';
+    tabs.innerHTML = ''; tabs.classList.remove('open'); health.innerHTML = themeBtn(); biz.textContent = ''; barRender(new Set());
     view.innerHTML = viewAuth();
   } else {
-    if (ui.area === null) { tabs.innerHTML = ''; tabs.classList.remove('open'); health.innerHTML = themeBtn() + chatChip() + `<span class="muted small hide-s">${esc(ME.name)}</span><button class="btn ghost sm" data-act="logout">Sign out</button>`; biz.textContent = S ? S.settings.name : ''; view.innerHTML = viewGateway(); window.scrollTo(0, 0); return; }
-    computeTabs();
-    if (!TABS.some(t => t[0] === ui.tab)) ui.tab = ui.area === 'hr' ? 'timerec' : ui.area === 'emp' ? 'mytime' : ui.area === 'teams' ? 'tracker' : ui.area === 'chat' ? 'chat' : isSales() ? 'sales' : 'overview';
+    if (ui.area === null) { barRender(new Set()); tabs.innerHTML = ''; tabs.classList.remove('open'); health.innerHTML = themeBtn() + chatChip() + `<span class="muted small hide-s">${esc(ME.name)}</span><button class="btn ghost sm" data-act="logout">Sign out</button>`; biz.textContent = S ? S.settings.name : ''; view.innerHTML = viewGateway(); window.scrollTo(0, 0); return; }
+    computeTabs(); document.body.dataset.area = ui.area || '';
+    if (!TABS.some(t => t[0] === ui.tab)) ui.tab = ui.area === 'hr' ? 'timerec' : ui.area === 'emp' ? 'mytime' : ui.area === 'teams' ? 'tracker' : ui.area === 'chat' ? 'chat' : ui.area === 'license' ? 'license' : isSales() ? 'sales' : 'overview';
     if (isSales() && ui.area === 'acct') ui.sub.sales = 'orders';
     biz.textContent = S ? S.settings.name : '';
     const ok = new Set(TABS.map(t => t[0]));
     tabs.classList.toggle('open', ui.menu);
     tabs.innerHTML = NAV_BY_AREA[ui.area]().map(([g, items]) => { const v = items.filter(i => ok.has(i[0])); return v.length ? `<div class="grp">${g ? `<div class="gl">${g}</div>` : ''}${v.map(([k, l, ic]) => `<a href="#${k}" ${k === ui.tab ? 'aria-current="page"' : ''}>${icon(ic)}${l}</a>`).join('')}</div>` : ''; }).join('');
-    document.querySelector('.menubtn').setAttribute('aria-expanded', String(ui.menu));
-    health.innerHTML = themeBtn() + chatChip() + `<span class="muted small hide-s">${esc(ME.name)} · ${ROLE_LABEL[ME.role]}${ME.payroll && ME.role !== 'admin' ? ' · payroll' : ''}</span>${areasOf().length > 1 ? '<button class="btn ghost sm" data-act="switchArea">Switch area</button>' : ''}<button class="btn ghost sm" data-act="logout">Sign out</button>`;
+    document.querySelector('.menubtn').setAttribute('aria-expanded', String(ui.menu)); barRender(ok);
+    health.innerHTML = themeBtn() + chatChip() + `<span class="muted small hide-s">${esc(ME.name)} · ${ROLE_LABEL[ME.role]}${ME.payroll && ME.role !== 'admin' ? ' · payroll' : ''}</span>${gateOn() ? '<button class="btn ghost sm" data-act="switchArea">Switch area</button>' : ''}<button class="btn ghost sm" data-act="logout">Sign out</button>`;
     if (ui.tab === 'payroll' && ui.pay.set === null && PAYR) ui.pay.set = Object.assign({}, PAYR.settings);
     view.innerHTML = S ? VIEWS[ui.tab]() : '<div class="empty">Loading…</div>';
     const run = ui.pay.runForm; if (run && ui.tab === 'payroll') updateRunPreview();
@@ -84,9 +96,10 @@ function resetUi() {
   ui.conv = null; ui.cf = null; ui.drf = null; ui.lcf = null; ui.rcv = null; ui.bf = null; ui.whf = null; ui.trf = null; ui.pbf = null; ui.trk = null; ui.prf = null; ui.pbd = null; ui.ccf = null; ui.rp = null; ui.rc = null; ui.af = null; ui.afd = null;
 }
 function go(tab) {
-  if (!VIEWS[tab]) tab = ui.area === 'hr' ? 'timerec' : ui.area === 'emp' ? 'mytime' : ui.area === 'teams' ? 'tracker' : ui.area === 'chat' ? 'chat' : 'overview';
+  if (!VIEWS[tab]) tab = ui.area === 'hr' ? 'timerec' : ui.area === 'emp' ? 'mytime' : ui.area === 'teams' ? 'tracker' : ui.area === 'chat' ? 'chat' : ui.area === 'license' ? 'license' : 'overview';
   if (ui.area === null) return;
-  if (areaOf(tab) !== ui.area && areasOf().includes(areaOf(tab))) { ui.area = areaOf(tab); try { sessionStorage.setItem('tcn_area', ui.area); } catch (e) { /* ignore */ } }
+  const inHere = !!ui.area && !!NAV_BY_AREA[ui.area] && NAV_BY_AREA[ui.area]().some(g => g[1].some(x => x[0] === tab));
+  if (!inHere && areaOf(tab) !== ui.area && areasOf().includes(areaOf(tab))) { ui.area = areaOf(tab); try { sessionStorage.setItem('tcn_area', ui.area); } catch (e) { /* ignore */ } }
   if (tab === ui.tab) return;
   ui.tab = tab; ui.menu = false; resetUi(); ui.sf = null;
   if (tab === 'team') loadTeam();
@@ -105,8 +118,9 @@ async function enter(user, fresh) {
   await refreshState(); await refreshPayroll();
   const h = location.hash.slice(1); ui.tab = ''; resetUi(); ui.sf = null; ui.pay.set = PAYR ? Object.assign({}, PAYR.settings) : null;
   let saved = ''; try { saved = fresh ? '' : sessionStorage.getItem('tcn_area') || ''; if (fresh) sessionStorage.removeItem('tcn_area'); } catch (e) { /* ignore */ }
-  const areas = areasOf(); ui.area = areas.length > 1 ? (areas.includes(saved) ? saved : null) : areas[0] || 'acct';
+  const areas = areasOf(); ui.area = gateOn() ? (areas.includes(saved) ? saved : null) : areas[0] || 'acct';
   if (ui.area === 'emp' && ME.hr) await loadHrMe(); else HRME = null;
+  setTimeout(() => pushSync(false), 2500);
   render(); if (ui.area) go(h);
 }
 
@@ -153,7 +167,7 @@ async function userUpdate(id, body, msg) {
 
 /* ---- Click actions ---- */
 const ACTIONS = {
-  logout: async () => { try { await api('POST', '/api/logout'); } catch (e) { /* ignore */ } ME = null; S = null; PAYR = null; HRME = null; ui.area = null; try { sessionStorage.removeItem('tcn_area'); } catch (e) { /* ignore */ } ui.err = ''; const j = await api('GET', '/api/session').catch(() => ({})); ui.auth.setupNeeded = !!j.setupNeeded; ui.auth.sample = j.sample || null; render(); },
+  logout: async () => { await pushDrop(); try { await api('POST', '/api/logout'); } catch (e) { /* ignore */ } ME = null; S = null; PAYR = null; HRME = null; ui.area = null; try { sessionStorage.removeItem('tcn_area'); } catch (e) { /* ignore */ } ui.err = ''; const j = await api('GET', '/api/session').catch(() => ({})); ui.auth.setupNeeded = !!j.setupNeeded; ui.auth.sample = j.sample || null; render(); },
   cancel: () => { closeForms(); render(); },
   theme: () => { window.toggleTheme(); render(); },
   menu: () => { ui.menu = !ui.menu; render(); },
@@ -303,7 +317,7 @@ const FORMS = {
 };
 
 ACTIONS.fillSample = b => { const u = (ui.auth.sample || []).find(x => x.username === b.dataset.u); if (u) { ui.au.username = u.username; ui.au.password = u.password; ui.err = ''; render(); } };
-Object.assign(ACTIONS, HR_ACTIONS, ORD_ACTIONS, REP2_ACTIONS, STOCK_ACTIONS, PAY2_ACTIONS, DASH_ACTIONS, GL_ACTIONS, PROJ_ACTIONS, MORE_ACTIONS, ASSET_ACTIONS, IMP_ACTIONS, HIST_ACTIONS, ACR_ACTIONS, TK_ACTIONS, CHAT_ACTIONS, PETTY_ACTIONS); Object.assign(FORMS, CHAT_FORMS, PETTY_FORMS); Object.assign(CHANGES, TK_CHANGES, ASSET_CHANGES, IMP_CHANGES, ACR_CHANGES); Object.assign(FORMS, HR_FORMS, REP2_FORMS, STOCK_FORMS, PAY2_FORMS, PROJ_FORMS, TK_FORMS, MORE_FORMS, ASSET_FORMS, ACR_FORMS); Object.assign(CHANGES, STOCK_CHANGES); Object.assign(CHANGES, ORD_CHANGES); Object.assign(FORMS, ORD_FORMS);
+Object.assign(ACTIONS, HR_ACTIONS, ORD_ACTIONS, REP2_ACTIONS, STOCK_ACTIONS, PAY2_ACTIONS, DASH_ACTIONS, GL_ACTIONS, PROJ_ACTIONS, MORE_ACTIONS, ASSET_ACTIONS, IMP_ACTIONS, HIST_ACTIONS, ACR_ACTIONS, TK_ACTIONS, CHAT_ACTIONS, PETTY_ACTIONS, TODO_ACTIONS, LIC_ACTIONS); Object.assign(FORMS, CHAT_FORMS, PETTY_FORMS); Object.assign(CHANGES, TK_CHANGES, ASSET_CHANGES, IMP_CHANGES, ACR_CHANGES); Object.assign(FORMS, HR_FORMS, REP2_FORMS, STOCK_FORMS, PAY2_FORMS, PROJ_FORMS, TK_FORMS, MORE_FORMS, ASSET_FORMS, ACR_FORMS); Object.assign(CHANGES, STOCK_CHANGES); Object.assign(CHANGES, ORD_CHANGES); Object.assign(FORMS, ORD_FORMS);
 
 /* ---- Listeners ---- */
 const RERENDER_ON_INPUT = new Set(['dsearch', 'isearch', 'csearch', 'jsearch']);

@@ -63,7 +63,7 @@ function tkBoardView(pid) {
 }
 
 /* ---- Gantt ---- */
-const TK_BAR = { todo: 'var(--muted)', doing: 'var(--info)', review: 'var(--warn)', done: 'var(--good)' };
+const TK_BAR = { todo: '#7a8699', doing: 'var(--metal)', review: 'var(--warn)', done: 'var(--good)' };
 function tkGanttView(pid) {
   const list = projectTasks(S, pid).list;
   if (!list.length) return '<div class="panel"><p class="muted" style="margin:0">No tasks yet. Add the first one to start planning this project.</p></div>';

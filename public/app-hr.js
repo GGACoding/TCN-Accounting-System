@@ -2,12 +2,12 @@
 let HRME = null, PTOK = '';
 ui.hr = { emp: '', per: '', edit: null, mi: null, lf: null, imp: null, ts: null, otm: {} };
 
-const AREA_TABS = { hr: ['timerec', 'approvals', 'payroll', 'timeset'], emp: ['mytime', 'myslips', 'myleave', 'myinfo'], teams: ['tracker'], chat: ['chat'] };
-const areaOf = tab => (AREA_TABS.hr.includes(tab) ? 'hr' : AREA_TABS.emp.includes(tab) ? 'emp' : AREA_TABS.teams.includes(tab) ? 'teams' : AREA_TABS.chat.includes(tab) ? 'chat' : 'acct');
+const AREA_TABS = { hr: ['timerec', 'approvals', 'payroll', 'timeset'], emp: ['mytime', 'myslips', 'myleave', 'mypetty', 'myinfo'], teams: ['tracker', 'projects', 'quotes', 'jobs'], chat: ['chat'], license: ['license'] };
+const areaOf = tab => (AREA_TABS.hr.includes(tab) ? 'hr' : AREA_TABS.emp.includes(tab) ? 'emp' : AREA_TABS.teams.includes(tab) ? 'teams' : AREA_TABS.chat.includes(tab) ? 'chat' : AREA_TABS.license.includes(tab) ? 'license' : 'acct');
 const areasOf = () => [ME.acct && 'acct', ME.hr && canPayroll() && 'hr', ME.hr && 'emp', ME.teams && 'teams'].filter(Boolean);
 const NAV_TEAMS = [['', [['tracker', 'Project tracker', 'list'], ['projects', 'Projects and jobs', 'flag'], ['quotes', 'Quotations', 'sales'], ['jobs', 'Job orders', 'tool']]]];
 const NAV_CHAT = [['', [['chat', 'Messages', 'chat']]]];
-const NAV_BY_AREA = { acct: () => NAV, hr: () => NAV_HR, emp: () => NAV_EMP, teams: () => NAV_TEAMS, chat: () => NAV_CHAT };
+const NAV_BY_AREA = { acct: () => NAV, hr: () => NAV_HR, emp: () => NAV_EMP, teams: () => NAV_TEAMS, chat: () => NAV_CHAT, license: () => NAV_LICENSE };
 const NAV_EMP = [['', [['mytime', 'My time', 'clock'], ['myslips', 'My payslips', 'sales'], ['myleave', 'Leave requests', 'flag'], ['mypetty', 'Petty cash', 'wallet'], ['myinfo', 'My information', 'people']]]];
 const NAV_HR = [['', [['timerec', 'Time records', 'list'], ['approvals', 'Approvals', 'check'], ['payroll', 'Payroll', 'people'], ['timeset', 'Time settings', 'gear']]]];
 const TK_CHIP = { present: ['good', 'Present'], absent: ['bad', 'Absent'], 'rest day': ['', 'Rest day'], holiday: ['acc', 'Holiday'], leave: ['acc', 'Paid leave'], 'unpaid leave': ['warn', 'Unpaid leave'], incomplete: ['warn', 'No time out'], future: ['', ''] };
@@ -31,17 +31,18 @@ async function loadHrMe() {
   try { HRME = await api('GET', '/api/hr/me'); } catch (e) { HRME = { linked: false, error: e.message }; }
 }
 /* ---- Location and face capture when timing in or out ---- */
+const CLOCK_WHY = {};
 function getGeo(required) {
   return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) return required ? reject(new Error('This browser cannot share your location. Use your phone browser over a secure (https) address.')) : resolve(null);
+    if (!navigator.geolocation) { CLOCK_WHY.geo = 'this browser cannot share location'; return required ? reject(new Error('This browser cannot share your location. Use your phone browser over a secure (https) address.')) : resolve(null); }
     navigator.geolocation.getCurrentPosition(p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy || 0) }),
-      () => required ? reject(new Error('Your location is required. Allow location access for this site in your browser settings, then try again.')) : resolve(null), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+      () => { CLOCK_WHY.geo = 'location access was blocked or timed out'; return required ? reject(new Error('Your location is required. Allow location access for this site in your browser settings, then try again.')) : resolve(null); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
   });
 }
 function askSelfie(required) {
   return new Promise((resolve, reject) => {
     const md = navigator.mediaDevices;
-    if (!md || !md.getUserMedia) return required ? reject(new Error('This browser cannot open the camera. Use your phone browser over a secure (https) address.')) : resolve(null);
+    if (!md || !md.getUserMedia) { CLOCK_WHY.photo = 'this browser cannot open the camera'; } if (!md || !md.getUserMedia) return required ? reject(new Error('This browser cannot open the camera. Use your phone browser over a secure (https) address.')) : resolve(null);
     const ov = document.createElement('div'); ov.className = 'camov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', 'Take a photo');
     ov.innerHTML = '<div class="cambox"><video playsinline muted autoplay></video><p class="small camnote">Look at the camera. This photo and your location are saved with the time record and can be seen by HR.</p><div class="row"><button class="btn big" type="button" data-c="snap">Take photo</button>' + (required ? '' : '<button class="btn ghost" type="button" data-c="skip">Skip</button>') + '<button class="btn ghost" type="button" data-c="cancel">Cancel</button></div></div>';
     const vid = ov.querySelector('video'); let stream = null;
@@ -49,23 +50,24 @@ function askSelfie(required) {
     ov.addEventListener('click', e => {
       const c = e.target.closest('[data-c]'); if (!c) return;
       if (c.dataset.c === 'cancel') return done(reject, new Error(''));
-      if (c.dataset.c === 'skip') return done(resolve, null);
+      if (c.dataset.c === 'skip') { CLOCK_WHY.photo = 'you skipped the photo'; return done(resolve, null); }
       if (!vid.videoWidth) return;
       const k = Math.min(1, 360 / vid.videoWidth), cv = document.createElement('canvas'); cv.width = Math.round(vid.videoWidth * k); cv.height = Math.round(vid.videoHeight * k);
       cv.getContext('2d').drawImage(vid, 0, 0, cv.width, cv.height); done(resolve, cv.toDataURL('image/jpeg', 0.6));
     });
     document.body.appendChild(ov);
     md.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 } }, audio: false }).then(s => { stream = s; vid.srcObject = s; })
-      .catch(() => done(required ? reject : resolve, required ? new Error('A photo is required. Allow camera access for this site in your browser settings, then try again.') : null));
+      .catch(() => { CLOCK_WHY.photo = 'camera access was blocked'; done(required ? reject : resolve, required ? new Error('A photo is required. Allow camera access for this site in your browser settings, then try again.') : null); });
   });
 }
 async function hrClock(kind) {
-  const cfg = (HRME && HRME.clock) || { loc: 'off', photo: 'off' }, args = {}; ui.err = '';
+  const cfg = (HRME && HRME.clock) || { loc: 'off', photo: 'off' }, args = {}; ui.err = ''; delete CLOCK_WHY.geo; delete CLOCK_WHY.photo;
   try {
     if (cfg.loc !== 'off') { const g = await getGeo(cfg.loc === 'required'); if (g) args.geo = g; }
     if (cfg.photo !== 'off') { const ph = await askSelfie(cfg.photo === 'required'); if (ph) args.photo = ph; }
   } catch (e) { if (e.message) { ui.err = e.message; render(); } return; }
-  await hrOp(kind === 'in' ? 'hr.clockIn' : 'hr.clockOut', args, kind === 'in' ? 'Timed in' : 'Timed out');
+  const miss = [cfg.loc !== 'off' && !args.geo && 'no location (' + (CLOCK_WHY.geo || 'not captured') + ')', cfg.photo !== 'off' && !args.photo && 'no photo (' + (CLOCK_WHY.photo || 'not captured') + ')'].filter(Boolean);
+  await hrOp(kind === 'in' ? 'hr.clockIn' : 'hr.clockOut', args, (kind === 'in' ? 'Timed in' : 'Timed out') + (miss.length ? ', but saved with ' + miss.join(' and ') : ''));
 }
 /* Photo and map link saved with a clock event. */
 function evHTML(rec, k) {
@@ -86,6 +88,7 @@ function viewGateway() {
       ${ME.hr ? `<button class="gate-card" data-act="chooseArea" data-k="emp">${icon('clock')}<b>Employee</b><span>Time in and out, your payslips, leave requests and your own information.</span></button>` : ''}
       ${ME.hr && canPayroll() ? `<button class="gate-card" data-act="chooseArea" data-k="hr">${icon('people')}<b>HR and payroll</b><span>Time records, approvals, payroll and time settings for the whole team.</span></button>` : ''}
       ${ME.acct ? `<button class="gate-card" data-act="chooseArea" data-k="teams">${icon('list')}<b>Teams</b><span>Project tracker: tasks, owners, due dates, a board and a timeline for each job.</span></button>` : ''}
+      ${canLicense() ? `<button class="gate-card lic" data-act="openLicense"><span class="lic-thumb" aria-hidden="true"><i></i><em>Simply…<u>AS</u></em></span><span class="lic-gtxt">${icon('shield')}<b>License</b><span>Your Simply… AS perpetual license for TCN. See the card and its details.</span></span></button>` : ''}
     </div></div>`;
 }
 
@@ -103,11 +106,15 @@ function empPage(title, sub, build) {
 }
 function viewMyTime() {
   return empPage('My time', 'Time in when you start, time out when you finish. Uses the company clock, not your device.', ({ h, P, e, now, rec, per, sum, t, rows, canIn, canOut }) => `
-    <section class="panel stack"><div class="clockbox"><div><div class="muted small">${esc(dayLabel(now.date))} · company time</div><div class="bigtime">${esc(now.time)}</div>
+    <section class="panel stack clockpanel"><div class="clockc">
+      <div class="muted small">${esc(dayLabel(now.date))} · company time</div><div class="bigtime">${esc(now.time)}</div>
       <div class="small">${rec && rec.in ? 'Timed in <b>' + esc(rec.in) + '</b>' : 'Not timed in yet'}${rec && rec.out ? ' · timed out <b>' + esc(rec.out) + '</b>' : ''}</div>
-      <div class="muted small">Your schedule: ${esc(h.shift.start)} to ${esc(h.shift.end)}, rest day ${h.shift.restDays.map(d => DAY_NAMES[d]).join(' and ')}</div></div>
-      <div class="row"><button class="btn big" data-act="hrIn" ${canIn ? '' : 'disabled'}>Time in</button><button class="btn big ghost" data-act="hrOut" ${canOut ? '' : 'disabled'}>Time out</button><button class="btn ghost" data-act="hrRefresh">Refresh</button></div></div>
+      <div class="muted small">Shift ${esc(h.shift.start)} to ${esc(h.shift.end)} · rest day ${h.shift.restDays.map(d => DAY_NAMES[d]).join(' and ')}</div>
+      ${canOut && !canIn ? `<button class="clockbtn" data-act="hrOut">${icon('clock')}Time out</button>` : `<button class="clockbtn" data-act="hrIn" ${canIn ? '' : 'disabled'}>${icon('clock')}${canIn || !(rec && rec.out) ? 'Time in' : 'Done today'}</button>`}
+      ${(() => { const c = h.clock || {}, on = k => c[k] && c[k] !== 'off', req = k => c[k] === 'required', chip = (k, ic, t) => on(k) ? `<span class="chip good capchip">${icon(ic)}${t}${req(k) ? ' required' : ' asked'}</span>` : ''; const x = chip('loc', 'pin', 'Location') + chip('photo', 'camera', 'Selfie'); return x ? `<div class="row" style="justify-content:center">${x}</div>` : ''; })()}
+      <div class="row" style="justify-content:center">${canOut && !canIn ? `<button class="btn ghost" data-act="hrIn" disabled>Time in</button>` : `<button class="btn ghost" data-act="hrOut" ${canOut ? '' : 'disabled'}>Time out</button>`}<button class="btn ghost" data-act="hrRefresh">Refresh</button></div></div>
       ${ui.err ? `<div class="err" role="alert">${esc(ui.err)}</div>` : ''}</section>
+    ${todoCard()}
     <section class="panel stack"><h2>This cutoff: ${esc(cutoffLabel(per))}</h2>
       <div class="totals"><span>Days present <b>${t.present}</b></span><span>Absent <b>${t.absent}</b></span><span>Late <b>${t.lateMin} min</b></span><span>Undertime <b>${t.utMin} min</b></span><span>Overtime approved <b>${minTxt(t.otApprovedMin)}</b></span>${t.otPendingMin ? `<span>Overtime waiting <b>${minTxt(t.otPendingMin)}</b></span>` : ''}</div>
       ${t.incomplete.length ? `<div class="chip warn">${t.incomplete.length} day(s) without a time out. Tell HR so they can correct it.</div>` : ''}

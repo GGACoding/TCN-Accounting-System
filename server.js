@@ -9,6 +9,7 @@ const { DatabaseSync } = require('node:sqlite');
 const core = require('./public/core.js');
 const payroll = require('./public/payroll.js');
 const tk = require('./public/timekeeping.js');
+const webpush = require('./push.js');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -69,6 +70,7 @@ CREATE TABLE IF NOT EXISTS chat_members(channel TEXT NOT NULL, user_id INTEGER N
 CREATE TABLE IF NOT EXISTS chat_msgs(seq INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, user_id INTEGER NOT NULL, text TEXT NOT NULL, task_id TEXT, task_title TEXT, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS chat_msgs_ch ON chat_msgs(channel, seq);
 CREATE TABLE IF NOT EXISTS chat_reads(user_id INTEGER NOT NULL, channel TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(user_id, channel));`);
+db.exec('CREATE TABLE IF NOT EXISTS push_subs(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created INTEGER NOT NULL)');
 db.prepare("INSERT OR IGNORE INTO chat_channels(id,name,kind,created_by,created_at) VALUES('all','Everyone','all',NULL,?)").run(Date.now());
 { const cols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
   if (!cols.includes('can_acct')) db.exec('ALTER TABLE users ADD COLUMN can_acct INTEGER NOT NULL DEFAULT 1');
@@ -81,6 +83,17 @@ if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'can_payr
 let STATE = null, PAY = null, REV = 0;
 const cache = {}; Object.values(BOOK_T).concat(Object.values(PAY_T)).forEach(t => { cache[t] = new Map(); });
 const getMeta = k => { const r = db.prepare('SELECT value FROM meta WHERE key=?').get(k); return r ? JSON.parse(r.value) : null; };
+const PUSH_LOCAL = process.env.TCN_PUSH_TEST === '1';
+const vapidKeys = () => { let v = getMeta('vapid'); if (!v) { v = webpush.makeVapid(); putMeta.run('vapid', JSON.stringify(v)); } return v; };
+/* Tell a person's phones and computers about something new. Never blocks the request, and drops alerts that were turned off. */
+function pushTo(userIds, payload) {
+  try {
+    const v = vapidKeys(), origin = getMeta('push_origin') || 'https://localhost';
+    for (const id of new Set(userIds)) for (const s of db.prepare('SELECT id,endpoint,p256dh,auth FROM push_subs WHERE user_id=?').all(id)) {
+      webpush.send(s, payload, v, origin).then(code => { if (code === 404 || code === 410 || code === 403) db.prepare('DELETE FROM push_subs WHERE id=?').run(s.id); }).catch(() => {});
+    }
+  } catch (e) { /* alerts are a convenience; the message itself is already saved */ }
+}
 const putMeta = db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
 const numOf = id => Number(String(id).replace(/\D/g, '')) || 0;
 
@@ -191,6 +204,7 @@ const OPS = {
   saveCostCenter: { need: 'admin', run: (s, a) => core.saveCostCenter(s, { id: str(a.id, 20), name: str(a.name, 50), active: a.active }).name },
   saveTask: { need: 'staff', run: (s, a) => core.saveTask(s, { id: str(a.id, 20), projectId: str(a.projectId, 20), parentId: str(a.parentId, 20), title: str(a.title, 200), notes: str(a.notes, 1000), assignee: str(a.assignee, 40), status: str(a.status, 12), priority: str(a.priority, 12), start: str(a.start, 10), due: str(a.due, 10), after: str(a.after, 20) }).title },
   setTaskStatus: { need: 'staff', run: (s, a) => { const t = core.setTaskStatus(s, str(a.id, 20), str(a.status, 12)); return t.title + ' – ' + core.TASK_STATUS[t.status]; } },
+  myTaskStatus: { need: 'staff', run: (s, a, p, u) => { const t = (s.tasks || []).find(x => x.id === str(a.id, 20)); if (!t || !u || t.assignee !== u.username) bad('That task is not assigned to you.'); const r = core.setTaskStatus(s, t.id, str(a.status, 12)); return r.title + ' – ' + core.TASK_STATUS[r.status]; } },
   deleteTask: { need: 'staff', run: (s, a) => core.deleteTask(s, str(a.id, 20)).title },
   saveProject: { need: 'staff', run: (s, a) => core.saveProject(s, { id: str(a.id, 20), name: str(a.name, 100), customer: str(a.customer, 150), status: str(a.status, 12), start: str(a.start, 10), end: str(a.end, 10), manager: str(a.manager, 80), notes: str(a.notes, 500) }).name },
   saveWarehouse: { need: 'admin', run: (s, a) => core.saveWarehouse(s, { id: str(a.id, 20), name: str(a.name, 60), active: a.active }).name },
@@ -381,16 +395,18 @@ function stateFor(user) {
 function runOp(user, name, args) {
   const op = Object.hasOwn(OPS, name) ? OPS[name] : null;
   if (!op) bad('Unknown action.');
+  const mineOp = name === 'myTaskStatus'; // anyone may move a task that is assigned to them; the action itself checks that
   const teamsOp = !hasAcct(user) && !!user.can_teams && TEAMS_OPS.has(name);
   if (teamsOp && !TASK_OPS.has(name) && STATE) { try { teamsCheck(STATE, name, args || {}); } catch (e) { e.status = 403; throw e; } }
-  if (user.role !== 'admin' && !hasAcct(user) && !/^(hr|payroll)\./.test(name) && !teamsOp) { const e = new Error('Your login does not include Accounting.'); e.status = 403; throw e; }
-  if (user.role === 'sales' && !name.startsWith('hr.')) { if (!STATE) bad('The business has not been set up yet.'); try { salesCheck(STATE, name, args || {}); } catch (e) { e.status = 403; throw e; } }
-  else if (!teamsOp && !canDo(user, op.need)) { const e = new Error(op.need === 'payroll' ? 'You do not have payroll access.' : 'Your role does not allow this.'); e.status = 403; throw e; }
+  if (user.role !== 'admin' && !hasAcct(user) && !/^(hr|payroll)\./.test(name) && !teamsOp && !mineOp) { const e = new Error('Your login does not include Accounting.'); e.status = 403; throw e; }
+  if (user.role === 'sales' && !name.startsWith('hr.') && !mineOp) { if (!STATE) bad('The business has not been set up yet.'); try { salesCheck(STATE, name, args || {}); } catch (e) { e.status = 403; throw e; } }
+  else if (!teamsOp && !mineOp && !canDo(user, op.need)) { const e = new Error(op.need === 'payroll' ? 'You do not have payroll access.' : 'Your role does not allow this.'); e.status = 403; throw e; }
   if (!STATE) bad('The business has not been set up yet.');
   if (op.hr) { // time records only: the books are not touched, so they are not copied or re-checked
     const nextPay = structuredClone(PAY); let d; try { d = op.run(null, args || {}, nextPay, user); } catch (e) { if (!e.status) e.status = 400; throw e; }
     commit(null, nextPay, { user, action: name, detail: d }); return d;
   }
+  const prevAs = name === 'saveTask' ? new Map((STATE.tasks || []).map(k => [k.id, k.assignee])) : null;
   const next = structuredClone(STATE), nextPay = op.pay ? structuredClone(PAY) : null;
   const had = { entries: new Set(STATE.entries.map(e => e.id)), docs: new Set(STATE.docs.map(d => d.id)), orders: new Set((STATE.orders || []).map(d => d.id)), recons: new Set((STATE.recons || []).map(d => d.id)), runs: new Set(PAY.runs.map(r => r.id)) };
   let detail;
@@ -402,6 +418,7 @@ function runOp(user, name, args) {
   const chk = core.integrity(next);
   if (!chk.ok) bad('That change would put the books out of balance, so it was not saved. (' + chk.issues[0] + ')');
   commit(next, nextPay, { user, action: name, detail });
+  if (prevAs) for (const k of STATE.tasks || []) if (k.assignee && k.assignee !== user.username && prevAs.get(k.id) !== k.assignee) { const r = db.prepare('SELECT id FROM users WHERE username=? AND active=1').get(k.assignee); if (r) pushTo([r.id], { type: 'task', title: 'New task for you', body: k.title + (k.due ? ' (due ' + k.due + ')' : ''), tag: 'tcn-task-' + k.id }); }
   return detail;
 }
 
@@ -568,16 +585,28 @@ async function api(req, res, pathname, query) {
     const meta = STATE && STATE.attach.find(x => x.id === am[1]); if (!hasAcct(user)) return send(res, 403, { error: 'Your login does not include Accounting.' }); if (meta && user.role === 'sales' && !(meta.ref === 'order' && (STATE.orders.find(o => o.id === meta.rid) || {}).kind === 'quote')) return send(res, 403, { error: 'Your role does not allow this.' }); const r = meta && db.prepare('SELECT data FROM attach_data WHERE id=?').get(am[1]); if (!r) return send(res, 404, { error: 'File not found.' });
     res.writeHead(200, { 'Content-Type': meta.type, 'Content-Disposition': 'attachment; filename="' + meta.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '_') + '"', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'private, no-store' }); return res.end(Buffer.from(r.data, 'base64'));
   }
+  if (pathname === '/api/push/key' && method === 'GET') return send(res, 200, { key: vapidKeys().pub });
+  if (pathname === '/api/push/subscribe' && method === 'POST') {
+    const b = await readJson(req, 1e4), s = b.subscription || {}, k = s.keys || {};
+    if (!webpush.endpointOk(String(s.endpoint || ''), PUSH_LOCAL)) bad('This browser\'s alert address is not supported.');
+    if (typeof k.p256dh !== 'string' || typeof k.auth !== 'string' || k.p256dh.length > 200 || k.auth.length > 60) bad('The alert keys are not valid.');
+    if (db.prepare('SELECT COUNT(*) n FROM push_subs WHERE user_id=?').get(user.id).n >= 10) db.prepare('DELETE FROM push_subs WHERE id=(SELECT MIN(id) FROM push_subs WHERE user_id=?)').run(user.id);
+    db.prepare('INSERT INTO push_subs(user_id,endpoint,p256dh,auth,created) VALUES(?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id, p256dh=excluded.p256dh, auth=excluded.auth').run(user.id, s.endpoint, k.p256dh, k.auth, Date.now());
+    const o = String(req.headers.origin || ''); if (/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o)) putMeta.run('push_origin', JSON.stringify(o));
+    return send(res, 200, { ok: true });
+  }
+  if (pathname === '/api/push/unsubscribe' && method === 'POST') { const b = await readJson(req, 1e4); db.prepare('DELETE FROM push_subs WHERE user_id=? AND endpoint=?').run(user.id, String(b.endpoint || '')); return send(res, 200, { ok: true }); }
   if (pathname === '/api/hr/me' && method === 'GET') {
     if (!hasHr(user)) return send(res, 403, { error: 'Your login does not include HR.' });
     const emp = user.emp_id && PAY && PAY.employees.find(e => e.id === user.emp_id);
-    if (!emp) return send(res, 200, { linked: false });
+    const todo = (STATE.tasks || []).filter(k => k.assignee === user.username && k.status !== 'done').map(k => ({ id: k.id, title: k.title, due: k.due || '', status: k.status, priority: k.priority, project: ((STATE.projects || []).find(p => p.id === k.projectId) || {}).name || '' }));
+    if (!emp) return send(res, 200, { linked: false, todo });
     const sh = tk.shiftFor(PAY, emp), now = tk.nowLocal(sh.tz), from = tk.addDay(now.date, -75), me = emp.id;
     const mini = { settings: { schedule: PAY.settings.schedule, factor: PAY.settings.factor, hoursPerDay: PAY.settings.hoursPerDay, shift: PAY.settings.shift }, employees: [{ id: emp.id, photoV: emp.photoV || 0, name: emp.name, no: emp.no, position: emp.position, status: emp.status, hired: emp.hired, rateType: emp.rateType, monthly: 0, daily: 0, leaveDays: emp.leaveDays, leaveCredits: emp.leaveCredits, type: emp.type, shift: emp.shift, docs: emp.docs || [], contact: emp.contact || {}, tin: emp.tin || '', sssNo: emp.sssNo || '', phicNo: emp.phicNo || '', hdmfNo: emp.hdmfNo || '' }],
       holidays: PAY.holidays.filter(h => h.date >= from), leaves: PAY.leaves.filter(l => l.emp === me && l.date >= from.slice(0, 4) + '-01-01'), dtr: PAY.dtr.filter(r => r.emp === me && r.date >= from), lreq: PAY.lreq.filter(q => q.emp === me).slice(-30), seq: {} };
     const bal = payroll.leaveBalances({ employees: [emp], leaves: PAY.leaves }, now.date.slice(0, 4))[0];
     const slips = PAY.runs.filter(r => r.status === 'posted' && (r.slips || []).some(x => x.empId === me)).slice(-24).reverse().map(r => ({ id: r.id, type: r.type, label: r.label, from: r.from, to: r.to, payDate: r.payDate, slips: r.slips.filter(x => x.empId === me) }));
-    return send(res, 200, { linked: true, now, shift: sh, clock: tk.clockCfg(PAY), payroll: mini, slips, balance: { credit: bal.credit, paid: bal.paid, unpaid: bal.unpaid, left: bal.left, byType: bal.byType }, schedule: PAY.settings.schedule, petty: (STATE.petty || []).filter(c => c.emp === me).slice(-40).reverse(), pettyCats: core.PETTY_CATS.map(c => [c[0], c[1]]), vatRegistered: !!STATE.settings.vatRegistered });
+    return send(res, 200, { linked: true, todo, now, shift: sh, clock: tk.clockCfg(PAY), payroll: mini, slips, balance: { credit: bal.credit, paid: bal.paid, unpaid: bal.unpaid, left: bal.left, byType: bal.byType }, schedule: PAY.settings.schedule, petty: (STATE.petty || []).filter(c => c.emp === me).slice(-40).reverse(), pettyCats: core.PETTY_CATS.map(c => [c[0], c[1]]), vatRegistered: !!STATE.settings.vatRegistered });
   }
   if (pathname === '/api/payroll' && method === 'GET') {
     if (!canDo(user, 'payroll')) return send(res, 403, { error: 'You do not have payroll access.' });
@@ -640,6 +669,9 @@ async function api(req, res, pathname, query) {
       const r = db.prepare('INSERT INTO chat_msgs(channel,user_id,text,task_id,task_title,at) VALUES(?,?,?,?,?,?)').run(ch, me, text, tid, ttl, now);
       db.prepare('INSERT INTO chat_reads(user_id,channel,seq) VALUES(?,?,?) ON CONFLICT(user_id,channel) DO UPDATE SET seq=MAX(seq,excluded.seq)').run(me, ch, r.lastInsertRowid);
       db.prepare('DELETE FROM chat_msgs WHERE channel=? AND seq<=(SELECT seq FROM chat_msgs WHERE channel=? ORDER BY seq DESC LIMIT 1 OFFSET 3000)').run(ch, ch);
+      { const ids = ch === 'all' ? active().map(u => u.id) : dm ? [Number(dm[1]) === me ? Number(dm[2]) : Number(dm[1])] : db.prepare('SELECT user_id FROM chat_members WHERE channel=?').all(ch).map(x => x.user_id);
+        const gname = ch === 'all' ? 'Everyone' : (db.prepare('SELECT name FROM chat_channels WHERE id=?').get(ch) || {}).name, who = nameOf(me), title = dm ? who : gname;
+        pushTo(ids.filter(i => i !== me), { type: 'chat', channel: ch, title, body: (dm ? '' : who.split(' ')[0] + ': ') + text.slice(0, 140), tag: 'tcn-chat-' + ch }); }
       return send(res, 200, { id: Number(r.lastInsertRowid) });
     }
     if (pathname === '/api/chat/read' && method === 'POST') {

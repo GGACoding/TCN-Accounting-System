@@ -9,11 +9,8 @@ function dashAlerts(D) {
   return `<section class="panel stack" aria-label="Needs attention"><h2>Needs attention</h2>${D.alerts.map(a => `<a class="row alertrow" href="#${a.go}" style="justify-content:space-between;flex-wrap:nowrap;border-bottom:1px solid var(--rule);padding-bottom:8px;text-decoration:none;color:inherit"><span style="min-width:0"><span class="chip ${a.level}">${ALERT_LABEL[a.level]}</span> ${esc(a.text)}</span>${a.amount ? `<span class="num">${num(a.amount)}</span>` : ''}</a>`).join('')}</section>`;
 }
 function trendChart(D) {
-  const W = 600, H = 190, pad = { l: 8, r: 8, t: 14, b: 26 }, max = Math.max(1, ...D.trend.flatMap(m => [m.revenue, m.expenses])), bw = (W - pad.l - pad.r) / D.trend.length;
-  const y = v => pad.t + (H - pad.t - pad.b) * (1 - Math.max(0, v) / max);
-  const bars = D.trend.map((m, i) => { const x = pad.l + i * bw, w = bw * 0.34; return `<rect x="${x + bw * 0.12}" y="${y(m.revenue)}" width="${w}" height="${H - pad.b - y(m.revenue)}" fill="var(--ink)" rx="1"><title>${m.label} revenue ${num(m.revenue)}</title></rect><rect x="${x + bw * 0.12 + w + 3}" y="${y(m.expenses)}" width="${w}" height="${H - pad.b - y(m.expenses)}" fill="var(--accent)" rx="1"><title>${m.label} costs and expenses ${num(m.expenses)}</title></rect><text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--muted)">${m.label}</text>`; }).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Revenue and costs for the last six months" style="width:100%;height:auto;max-height:230px"><line x1="${pad.l}" x2="${W - pad.r}" y1="${H - pad.b}" y2="${H - pad.b}" stroke="var(--line)"/>${bars}</svg>
-    <div class="row small muted"><span><span style="display:inline-block;width:10px;height:10px;background:var(--ink);vertical-align:-1px"></span> Revenue</span><span><span style="display:inline-block;width:10px;height:10px;background:var(--accent);vertical-align:-1px"></span> Costs and expenses</span></div>`;
+  return `${pairBars(D.trend.map(m => ({ l: m.label, a: m.revenue, b: m.expenses, tip: m.label + ': revenue ' + num(m.revenue) + ', costs and expenses ' + num(m.expenses) })), 'Revenue and costs for the last six months')}
+    <div class="small muted"><span class="legend"><i class="dot in"></i>Revenue <i class="dot out"></i>Costs and expenses</span></div>`;
 }
 function reminderText(r) {
   const s = S.settings, total = r.docs.reduce((n, d) => n + d.balance, 0);

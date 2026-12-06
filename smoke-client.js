@@ -116,7 +116,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   assert(!t2.includes('payroll') && !t2.includes('team'), 'bob must not see payroll/team');
   const r = await pg.evaluate(() => fetch('/api/payroll').then(x => x.status)); assert.strictEqual(r, 403);
   // mobile width
-  await pg.setViewportSize({ width: 400, height: 800 }); await pg.click('.menubtn'); await pg.click('nav.side a[href="#sales"]'); await wait(200);
+  await pg.setViewportSize({ width: 400, height: 800 }); await pg.click('#bbar [data-act=menu]'); await pg.click('nav.side a[href="#sales"]'); await wait(200);
   assert(await pg.evaluate(() => document.documentElement.scrollWidth <= 402), 'no horizontal scroll at 400px');
   await pg.screenshot({ path: path.join(dir, 'm.png') });
   console.log(errs.length ? 'ERRORS:\n' + errs.join('\n') : 'no browser errors');
