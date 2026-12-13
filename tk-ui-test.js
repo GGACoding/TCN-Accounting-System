@@ -9,8 +9,6 @@ async function login(pg, u) { await pg.goto('http://localhost:' + PORT + '/'); a
     pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => { if (m.type() === 'error' && !/TUNNEL|403|400/.test(m.text())) errs.push(m.text()); });
     await login(pg, user);
     assert(!(await pg.$('[data-act=chooseArea][data-k=teams]')), 'inside Teams'); assert(/Project tracker/.test(await pg.textContent('nav, #tabs')), 'tracker in the sidebar');
-    await pg.click('[data-act=switchArea]'); await wait(400); const tiles = await pg.$$eval('.gate-card b', e => e.map(x => x.textContent)); assert(tiles.includes('Teams') && tiles.includes('Accounting'), 'gateway has a Teams tile: ' + tiles); await pg.click('[data-act=chooseArea][data-k=acct]'); await wait(600); assert(!/Project tracker/.test(await pg.textContent('#tabs')), 'tracker is not in Accounting');
-    await pg.click('[data-act=switchArea]'); await pg.click('[data-act=chooseArea][data-k=teams]'); await wait(800);
     
     assert(await pg.$('.tk-pcard'), 'project cards on the overview'); assert(/My open tasks/.test(await pg.textContent('#view')), 'my tasks panel');
     await pg.click('.tk-pcard'); await wait(500);

@@ -9,6 +9,8 @@ const { DatabaseSync } = require('node:sqlite');
 const core = require('./public/core.js');
 const payroll = require('./public/payroll.js');
 const tk = require('./public/timekeeping.js');
+const hrx = require('./public/hrx.js');
+const todayP = p => tk.nowLocal(tk.shiftFor(p, null).tz).date;
 const webpush = require('./push.js');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -19,19 +21,25 @@ const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 const SETUP_CODE = process.env.SETUP_CODE || '';
 // Demonstration mode (used by "Start TCN Sample.bat"): ready-made sample logins. Only allowed on this computer.
 const SAMPLE_MODE = process.env.SAMPLE_MODE === '1';
+// Offline desktop copy of the books (see offline.js). Uses its own cookie so it never clashes with another copy on this computer.
+const OFFLINE_MODE = process.env.OFFLINE_MODE === '1';
+const COOKIE = OFFLINE_MODE ? 'tcn_off' : 'tcn_sid';
 const SAMPLE_USERS = [
   { username: 'admin', name: 'Administrator', role: 'admin', password: 'Sample-Admin-1', payroll: 1, note: 'Sees everything, including payroll and Team' },
-  { username: 'accountant', name: 'Accountant', role: 'staff', password: 'Sample-Staff-1', payroll: 0, note: 'Can record sales, bills and journal entries' },
-  { username: 'sales', name: 'Sales', role: 'sales', password: 'Sample-Sales-1', payroll: 0, note: 'Quotations and projects only' },
-  { username: 'hr', name: 'HR Manager', role: 'viewer', password: 'Sample-HR-1', payroll: 1, acct: 0, hr: 1, note: 'HR and payroll only: time records, approvals, payroll' },
-  { username: 'employee', name: 'Employee', role: 'viewer', password: 'Sample-Emp-1', payroll: 0, acct: 0, hr: 1, note: 'Employee: time in and out, own time records and leave' },
-  { username: 'viewer', name: 'Viewer', role: 'viewer', password: 'Sample-View-1', payroll: 0, note: 'Read-only, for owners and auditors' },
+  { username: 'accountant', name: 'Accountant', role: 'accounting', password: 'Sample-Staff-1', payroll: 0, note: 'Accounting role: can record sales, bills and journal entries' },
+  { username: 'sales', name: 'Sales', role: 'sales', password: 'Sample-Sales-1', payroll: 0, acct: 0, teams: 1, note: 'Sales role: the Teams tile only (quotations, projects, job orders)' },
+  { username: 'hr', name: 'HR Manager', role: 'hr', password: 'Sample-HR-1', payroll: 1, acct: 0, hr: 1, note: 'HR role: time records, approvals, payroll' },
+  { username: 'employee', name: 'Employee', role: 'viewonly', password: 'Sample-Emp-1', payroll: 0, acct: 0, hr: 1, note: 'Employee: time in and out, own time records and leave' },
+  { username: 'viewer', name: 'Viewer', role: 'management', password: 'Sample-View-1', payroll: 0, note: 'Management role: read-only books plus the Management and License tiles, for owners and auditors' },
 ];
+if (OFFLINE_MODE && SAMPLE_MODE) { console.error('Offline copy and sample mode cannot be used together.'); process.exit(1); }
 if (SAMPLE_MODE && !['127.0.0.1', 'localhost', '::1'].includes(HOST)) { console.error('Sample mode only runs on this computer (HOST must be 127.0.0.1).'); process.exit(1); }
 const SESSION_DAYS = 14;
 const PUBLIC = path.join(__dirname, 'public');
 const CURRENCIES = ['PHP', 'USD', 'EUR', 'GBP', 'SGD', 'AUD', 'CAD'];
-const RANK = { viewer: 0, sales: 0, staff: 1, admin: 2 };
+/* Six roles. Each is a bundle: what the person can do (RANK), the tiles they get (PRESET) and, inside a tile, the modules (see below). */
+const RANK = { viewer: 0, staff: 1, viewonly: 0, management: 0, hr: 0, sales: 1, accounting: 1, admin: 2 }; // viewer/staff/admin are the levels actions ask for; the rest are roles
+const PRESET = { admin: { acct: 1, tm: 0, hr: 0, pay: 0 }, accounting: { acct: 1, tm: 0, hr: 0, pay: 0 }, management: { acct: 1, tm: 0, hr: 0, pay: 0 }, viewonly: { acct: 1, tm: 0, hr: 0, pay: 0 }, hr: { acct: 0, tm: 0, hr: 1, pay: 1 }, sales: { acct: 0, tm: 1, hr: 0, pay: 0 } };
 
 
 fs.mkdirSync(path.join(DATA_DIR, 'backups'), { recursive: true });
@@ -42,23 +50,14 @@ PRAGMA synchronous = FULL;
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK(role IN ('admin','staff','viewer','sales')), pw_hash TEXT NOT NULL,
+  role TEXT NOT NULL CHECK(role IN ('admin','accounting','hr','management','sales','viewonly','staff','viewer')), pw_hash TEXT NOT NULL,
   active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, can_payroll INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS user_2fa(user_id INTEGER PRIMARY KEY REFERENCES users(id), secret TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, last_step INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at TEXT NOT NULL, user_id INTEGER, user_name TEXT, action TEXT NOT NULL, detail TEXT);
 `);
-/* Older databases only allow three roles. Rebuild the users table once so the Sales role can be stored. */
-{ const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get();
-  if (row && !/'sales'/.test(row.sql)) {
-    db.exec('PRAGMA foreign_keys = OFF'); db.exec('BEGIN');
-    try {
-      db.exec(`CREATE TABLE users_new(id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','staff','viewer','sales')), pw_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, can_payroll INTEGER NOT NULL DEFAULT 0)`);
-      db.exec('INSERT INTO users_new SELECT id,username,name,role,pw_hash,active,created_at,can_payroll FROM users'); db.exec('DROP TABLE users'); db.exec('ALTER TABLE users_new RENAME TO users'); db.exec('COMMIT');
-    } catch (e) { db.exec('ROLLBACK'); throw e; }
-    db.exec('PRAGMA foreign_keys = ON');
-  } }
-const BOOK_T = { accounts: 'accounts', entries: 'entries', docs: 'docs', parties: 'parties', items: 'items', moves: 'moves', orders: 'orders', recons: 'recons', warehouses: 'warehouses', attach: 'attach', costCenters: 'cost_centers', projects: 'projects', tasks: 'tasks', recurring: 'recurring', assets: 'fixed_assets', accruals: 'accruals' };
+const BOOK_T = { accounts: 'accounts', entries: 'entries', docs: 'docs', parties: 'parties', items: 'items', moves: 'moves', orders: 'orders', recons: 'recons', warehouses: 'warehouses', attach: 'attach', costCenters: 'cost_centers', projects: 'projects', tasks: 'tasks', recurring: 'recurring', assets: 'fixed_assets', accruals: 'accruals', petty: 'petty' };
 const PAY_T = { employees: 'pay_employees', runs: 'pay_runs', holidays: 'pay_holidays', leaves: 'pay_leaves', loans: 'pay_loans', dtr: 'pay_dtr', lreq: 'pay_lreq' };
 for (const t of Object.values(BOOK_T).concat(Object.values(PAY_T))) db.exec('CREATE TABLE IF NOT EXISTS ' + t + '(id TEXT PRIMARY KEY, n INTEGER NOT NULL, data TEXT NOT NULL)');
 db.exec('CREATE TABLE IF NOT EXISTS item_images (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
@@ -77,7 +76,28 @@ db.prepare("INSERT OR IGNORE INTO chat_channels(id,name,kind,created_by,created_
   if (!cols.includes('can_hr')) { db.exec('ALTER TABLE users ADD COLUMN can_hr INTEGER NOT NULL DEFAULT 0'); db.exec('UPDATE users SET can_hr=1 WHERE can_payroll=1'); }
   if (!cols.includes('emp_id')) db.exec("ALTER TABLE users ADD COLUMN emp_id TEXT NOT NULL DEFAULT ''"); }
 if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'can_teams')) db.exec('ALTER TABLE users ADD COLUMN can_teams INTEGER NOT NULL DEFAULT 0');
+if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'mods')) db.exec('ALTER TABLE users ADD COLUMN mods TEXT');
 if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'can_payroll')) db.exec('ALTER TABLE users ADD COLUMN can_payroll INTEGER NOT NULL DEFAULT 0');
+/* Older databases only allow the old roles. Rebuild the users table once (keeping every column) so the six roles can be stored, then move existing logins across without changing what they can do. */
+{ const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get();
+  if (row && !/'management'/.test(row.sql)) {
+    const cols = db.prepare('PRAGMA table_info(users)').all();
+    const def = cols.map(c => c.name === 'id' ? 'id INTEGER PRIMARY KEY' : c.name === 'username' ? 'username TEXT NOT NULL UNIQUE COLLATE NOCASE' : c.name === 'role' ? "role TEXT NOT NULL CHECK(role IN ('admin','accounting','hr','management','sales','viewonly','staff','viewer'))" : c.name + ' ' + (c.type || 'TEXT') + (c.notnull ? ' NOT NULL' : '') + (c.dflt_value !== null && c.dflt_value !== undefined ? ' DEFAULT ' + c.dflt_value : '')).join(', ');
+    const names = cols.map(c => c.name).join(',');
+    db.exec('PRAGMA foreign_keys = OFF'); db.exec('BEGIN');
+    try { db.exec('CREATE TABLE users_new(' + def + ')'); db.exec('INSERT INTO users_new(' + names + ') SELECT ' + names + ' FROM users'); db.exec('DROP TABLE users'); db.exec('ALTER TABLE users_new RENAME TO users'); db.exec('COMMIT'); }
+    catch (e) { db.exec('ROLLBACK'); throw e; }
+    db.exec('PRAGMA foreign_keys = ON');
+  } }
+/* Old roles to the six new ones. Tiles (the can_ flags) are kept exactly as they were, except the old Sales login, which is now a Teams-only login. */
+if (db.prepare("SELECT 1 FROM users WHERE role IN ('staff','viewer') OR (role='sales' AND can_acct=1)").get()) {
+  db.exec(`UPDATE users SET role='hr' WHERE role IN ('staff','viewer') AND can_acct=0 AND can_payroll=1;
+    UPDATE users SET role='sales' WHERE role='staff' AND can_acct=0 AND can_teams=1;
+    UPDATE users SET role='management' WHERE role='viewer' AND can_acct=1;
+    UPDATE users SET role='viewonly' WHERE role='viewer';
+    UPDATE users SET role='accounting' WHERE role='staff';
+    UPDATE users SET can_acct=0, can_teams=1, can_payroll=0 WHERE role='sales' AND can_acct=1;`);
+}
 
 /* ---------- Books and payroll: held in memory, mirrored to SQLite on every change ---------- */
 let STATE = null, PAY = null, REV = 0;
@@ -114,11 +134,13 @@ function loadAll() {
   REV = getMeta('rev') || 0;
 }
 function diff(tbl, arr) {
-  const put = [], seen = new Set();
+  arr = arr || []; const put = [], seen = new Set();
   for (const x of arr) { seen.add(x.id); const j = JSON.stringify(x); if (cache[tbl].get(x.id) !== j) put.push([x, j]); }
   const del = []; for (const id of cache[tbl].keys()) if (!seen.has(id)) del.push(id);
   return { put, del };
 }
+const act = require('./activity.js')({ db, getMeta, putMeta });
+let SKIP_ACT = false; // set while the books are being replaced wholesale (start over, example data, restore)
 let HREV = 0; // bumps on time-record changes only, so people with the books open are not made to reload them
 function commit(nextBooks, nextPay, audit) {
   const plan = [];
@@ -134,6 +156,7 @@ function commit(nextBooks, nextPay, audit) {
       for (const [x, j] of d.put) ins.run(x.id, numOf(x.id), j);
       for (const id of d.del) db.prepare('DELETE FROM ' + t + ' WHERE id=?').run(id);
     }
+    if (nextBooks && !SKIP_ACT) act.record(plan, nextBooks, (t, id) => cache[t].get(id) || null, audit && audit.user);
     if (audit) db.prepare('INSERT INTO audit(at,user_id,user_name,action,detail) VALUES(?,?,?,?,?)').run(new Date().toISOString(), audit.user.id, audit.user.name, audit.action, audit.detail || '');
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -142,6 +165,7 @@ function commit(nextBooks, nextPay, audit) {
   if (nextBooks) STATE = nextBooks; if (nextPay) PAY = nextPay;
 }
 loadAll();
+act.seedIfNeeded(STATE);
 function logAudit(user, action, detail) { db.prepare('INSERT INTO audit(at,user_id,user_name,action,detail) VALUES(?,?,?,?,?)').run(new Date().toISOString(), user ? user.id : null, user ? user.name : '', action, detail || ''); }
 
 /* ---------- Operations ---------- */
@@ -157,7 +181,7 @@ const cleanInputs = obj => {
   const out = {}; if (!obj || typeof obj !== 'object') return out;
   for (const [id, v] of Object.entries(obj).slice(0, 500)) {
     if (!/^p\d+$/.test(id) || !v || typeof v !== 'object') continue;
-    out[id] = { include: v.include !== false, noAuto: !!v.noAuto, daysWorked: N(v.daysWorked), daysAbsent: N(v.daysAbsent), lateMin: N(v.lateMin), otHours: N(v.otHours), holidayPay: sInt(v.holidayPay), regHolWorked: N(v.regHolWorked), regHolUnworked: N(v.regHolUnworked), specHolWorked: N(v.specHolWorked), otherTaxable: sInt(v.otherTaxable), otherNonTaxable: sInt(v.otherNonTaxable),
+    out[id] = { include: v.include !== false, noAuto: !!v.noAuto, daysWorked: N(v.daysWorked), daysAbsent: N(v.daysAbsent), lateMin: N(v.lateMin), otHours: N(v.otHours), ndHours: N(v.ndHours), holidayPay: sInt(v.holidayPay), regHolWorked: N(v.regHolWorked), regHolUnworked: N(v.regHolUnworked), specHolWorked: N(v.specHolWorked), otherTaxable: sInt(v.otherTaxable), otherNonTaxable: sInt(v.otherNonTaxable),
       amount: v.amount === undefined || v.amount === '' || v.amount === null ? undefined : sInt(v.amount), loans: (Array.isArray(v.loans) ? v.loans.slice(0, 10) : []).map(l => ({ kind: ['sss', 'hdmf', 'advance', 'other'].includes(l.kind) ? l.kind : 'other', label: str(l.label, 60), amount: sInt(l.amount) })) };
   }
   return out;
@@ -228,7 +252,7 @@ const OPS = {
   'payroll.saveLeave': { need: 'payroll', pay: true, run: (s, a, p) => { const l = payroll.saveLeave(p, { emp: str(a.emp, 20), date: str(a.date, 10), days: N(a.days), type: str(a.type, 12), note: str(a.note, 150) }); return l.days + ' day(s) ' + l.type; } },
   'payroll.saveLoan': { need: 'payroll', pay: true, run: (s, a, p) => { const L = payroll.saveLoan(s, p, { empId: str(a.empId, 20), kind: str(a.kind, 10), label: str(a.label, 80), principal: sInt(a.principal), amort: sInt(a.amort), start: str(a.start, 10), ref: str(a.ref, 60), account: str(a.account, 20), date: str(a.date, 10) }); return payroll.LOAN_KINDS[L.kind] + ' saved'; } },
   'payroll.cancelLoan': { need: 'payroll', pay: true, run: (s, a, p) => { payroll.cancelLoan(p, str(a.id, 20)); return 'Loan closed'; } },
-  'hr.clockIn': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const pic = a.photo ? picCheck(a.photo, SELFIE_MAX) : null; const r = tk.clockIn(p, empOf(p, u), Date.now(), u.name, { geo: a.geo, pic: !!pic }); if (pic) setPic('s-' + r.id + '-in', pic); return 'Timed in ' + r.in; } },
+  'hr.clockIn': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const pic = a.photo ? picCheck(a.photo, SELFIE_MAX) : null; const r = tk.clockIn(p, empOf(p, u), Date.now(), u.name, { geo: a.geo, pic: !!pic, where: str(a.where, 10) }); if (pic) setPic('s-' + r.id + '-in', pic); return 'Timed in ' + r.in; } },
   'hr.clockOut': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const pic = a.photo ? picCheck(a.photo, SELFIE_MAX) : null; const r = tk.clockOut(p, empOf(p, u), Date.now(), u.name, { geo: a.geo, pic: !!pic }); if (pic) setPic('s-' + r.id + '-out', pic); return 'Timed out ' + r.out; } },
   'hr.saveMyInfo': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const e = empOf(p, u); payroll.saveMyInfo(p, e.id, { mobile: str(a.mobile, 30), email: str(a.email, 100), address: str(a.address, 250), birthdate: str(a.birthdate, 10), emName: str(a.emName, 100), emPhone: str(a.emPhone, 30), emRel: str(a.emRel, 40) }); if (a.photo === '') { delPic('pe-' + e.id); e.photoV = 0; } else if (typeof a.photo === 'string') { setPic('pe-' + e.id, picCheck(a.photo, FACE_MAX)); e.photoV = (e.photoV || 0) + 1; } return 'Your information was saved'; } },
   'hr.addMyFile': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const e = empOf(p, u); const kind = ['training', 'bir2316', 'other'].includes(a.kind) ? a.kind : 'other';
@@ -254,11 +278,25 @@ const OPS = {
   pettyReplenish: { need: 'staff', run: (s, a) => { const e = core.replenishPetty(s, { date: str(a.date, 10), amount: Math.round(N(a.amount) * 100), from: str(a.from, 20), memo: str(a.memo, 150), ref: str(a.ref, 40) }); return e.no; } },
   pettyDecide: { need: 'staff', run: (s, a, p, u) => { const x = core.decidePetty(s, { id: str(a.id, 20), decision: a.decision === 'reject' ? 'reject' : 'approve', account: str(a.account, 20), vat: !!a.vat, date: str(a.date, 10), note: str(a.note, 200), project: str(a.project, 100), by: u ? u.name : '', today: new Date().toISOString().slice(0, 10) }); return x.no + ' ' + x.status; } },
   'hr.cancelLeaveReq': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { tk.cancelLeaveReq(p, empOf(p, u), str(a.id, 20)); return 'Leave request cancelled'; } },
-  'hr.saveDtr': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const r = tk.saveDtr(p, { emp: str(a.emp, 20), date: str(a.date, 10), in: str(a.in, 5), out: str(a.out, 5), note: str(a.note, 150), otApproved: a.otApproved === undefined || a.otApproved === '' ? undefined : N(a.otApproved) }, u.name); return 'Time record ' + r.date; } },
+  'hr.saveDtr': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const r = tk.saveDtr(p, { emp: str(a.emp, 20), date: str(a.date, 10), in: str(a.in, 5), out: str(a.out, 5), note: str(a.note, 150), where: str(a.where, 10), otApproved: a.otApproved === undefined || a.otApproved === '' ? undefined : N(a.otApproved) }, u.name); return 'Time record ' + r.date; } },
   'hr.deleteDtr': { need: 'payroll', pay: true, hr: true, run: (s, a, p) => { const r = tk.deleteDtr(p, str(a.id, 20)); delPic('s-' + r.id + '-in'); delPic('s-' + r.id + '-out'); return 'Deleted time record ' + r.date; } },
   'hr.decideOt': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const r = tk.decideOt(p, { id: str(a.id, 20), approve: !!a.approve, minutes: a.minutes === undefined || a.minutes === '' ? undefined : N(a.minutes) }, u.name); return 'Overtime ' + r.otStatus + ' ' + r.date; } },
   'hr.decideLeave': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const q = tk.decideLeave(p, { id: str(a.id, 20), approve: !!a.approve, reason: str(a.reason, 150) }, u.name); return 'Leave ' + q.status; } },
   'hr.importDtr': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const rows = arr(a.rows, 3000).map(x => ({ no: str(x.no, 30), date: str(x.date, 10), in: str(x.in, 5), out: str(x.out, 5) })); const r = tk.importDtr(p, rows, u.name); if (r.problems.length) bad(r.problems.slice(0, 8).join(' ') + (r.problems.length > 8 ? ' (and ' + (r.problems.length - 8) + ' more.) Nothing was imported.' : ' Nothing was imported.')); return 'Imported ' + r.added + ' new and ' + r.updated + ' updated time records'; } },
+  'hr.saveProfile': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const e0 = p.employees.find(x => x.id === str(a.id, 20)); if (!e0) bad('Employee not found.'); const snap = hrx.hxSnap(e0); const e = hrx.saveProfile(p, e0.id, { dept: str(a.dept, 60), branch: str(a.branch, 60), managerId: str(a.managerId, 20), regDate: str(a.regDate, 10), contractEnd: str(a.contractEnd, 10), bankName: str(a.bankName, 40), bankAcct: str(a.bankAcct, 30), shiftId: a.shiftId === undefined ? undefined : str(a.shiftId, 20), nd: a.nd === undefined ? undefined : a.nd !== false }); hrx.logChanges(p, e, snap, u.name, todayP(p)); return 'People file of ' + e.name; } },
+  'hr.saveShifts': { need: 'payroll', pay: true, hr: true, run: (s, a, p) => { tk.saveShifts(p, arr(a.shifts, 20).map(x => ({ id: str(x.id, 20), name: str(x.name, 40), start: str(x.start, 5), end: str(x.end, 5), restDays: arr(x.restDays || [], 7) }))); return 'Shifts'; } },
+  'hr.saveNd': { need: 'payroll', pay: true, hr: true, run: (s, a, p) => { tk.saveNdSettings(p, { on: !!a.on, pct: N(a.pct) }); return 'Night differential'; } },
+  'hr.saveLeavePolicy': { need: 'payroll', pay: true, hr: true, run: (s, a, p) => { const b = a.benefit && typeof a.benefit === 'object' ? a.benefit : {}, ben = {}; Object.keys(payroll.LEAVE_BENEFITS).forEach(k => { const x = b[k] || {}; ben[k] = { days: N(x.days), paid: !!x.paid }; }); hrx.saveLeavePolicy(p, { carryMax: N(a.carryMax), benefit: ben }); return 'Leave rules'; } },
+  'hr.saveChecklists': { need: 'payroll', pay: true, hr: true, run: (s, a, p) => { hrx.saveChecklists(p, { onboarding: str(a.onboarding, 6000), offboarding: str(a.offboarding, 6000) }); return 'Checklists'; } },
+  'hr.toggleCheck': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const e = hrx.toggleCheck(p, str(a.id, 20), str(a.kind, 12), str(a.label, 120), !!a.done, u.name, todayP(p)); return (a.done ? 'Ticked' : 'Unticked') + ' for ' + e.name; } },
+  'hr.startSep': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const e = hrx.startSeparation(p, str(a.id, 20), { date: str(a.date, 10), kind: str(a.kind, 20), reason: str(a.reason, 300), noticeDate: str(a.noticeDate, 10) }, u.name, todayP(p)); return 'Separation of ' + e.name; } },
+  'hr.cancelSep': { need: 'payroll', pay: true, hr: true, run: (s, a, p) => { const e = hrx.cancelSeparation(p, str(a.id, 20)); return 'Separation cancelled for ' + e.name; } },
+  'hr.finishSep': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const e = hrx.finishSeparation(p, str(a.id, 20), u.name, todayP(p)); return e.name + ' is now inactive'; } },
+  'hr.saveFinal': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const fp = hrx.finalPay(p, str(a.id, 20), todayP(p), { convertLeave: a.convertLeave !== false, extra: arr(a.extra || [], 20).map(x => ({ label: str(x.label, 80), amount: sInt(x.amount) })) }); hrx.saveFinalPay(p, fp.empId, fp, u.name, todayP(p)); return 'Final pay worksheet of ' + fp.name; } },
+  'hr.logCoe': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const e = hrx.logCoe(p, str(a.id, 20), u.name, todayP(p), str(a.purpose, 120)); return 'Certificate of employment for ' + e.name; } },
+  'hr.savePolicy': { need: 'payroll', pay: true, hr: true, run: (s, a, p, u) => { const x = hrx.savePolicy(p, { id: str(a.id, 20), title: str(a.title, 120), body: str(a.body, 20000), newVersion: !!a.newVersion }, u.name, todayP(p)); return 'Policy ' + x.title + ' (version ' + x.v + ')'; } },
+  'hr.deletePolicy': { need: 'payroll', pay: true, hr: true, run: (s, a, p) => { const x = hrx.deletePolicy(p, str(a.id, 20)); return 'Policy ' + x.title + ' deleted'; } },
+  'hr.ackPolicy': { need: 'hr', pay: true, hr: true, run: (s, a, p, u) => { const x = hrx.ackPolicy(p, empOf(p, u), str(a.id, 20), todayP(p)); return 'Signed off ' + x.title; } },
   'hr.saveTimeSettings': { need: 'payroll', pay: true, hr: true, run: (s, a, p) => { tk.saveTimeSettings(p, { start: str(a.start, 5), end: str(a.end, 5), breakMin: N(a.breakMin), graceMin: N(a.graceMin), otMin: N(a.otMin), restDays: arr(a.restDays || [], 7), tz: str(a.tz, 60) }); tk.saveClockSettings(p, { loc: str(a.loc, 10), photo: str(a.photo, 10), lat: a.lat === '' || a.lat == null ? '' : N(a.lat), lng: a.lng === '' || a.lng == null ? '' : N(a.lng), radius: N(a.radius) }); return 'Time settings saved'; } },
   'payroll.deleteLeave': { need: 'payroll', pay: true, run: (s, a, p) => { payroll.deleteLeave(p, str(a.id, 20)); return 'Leave entry removed'; } },
   setLockDate: { need: 'admin', run: (s, a) => { const d = core.setLockDate(s, str(a.date, 10)); return d ? 'Books closed through ' + d : 'Books reopened'; } },
@@ -354,7 +392,7 @@ const OPS = {
   } },
   'payroll.deleteEmployee': { need: 'payroll', pay: true, run: (s, a, p) => { const id = str(a.id, 20); if ((s.petty || []).some(c => c.emp === id)) bad('This employee has petty cash claims on record. Set them to Inactive instead.'); const e = payroll.deleteEmployee(p, id); delPic('pe-' + id);
     (e.docs || []).forEach(d => db.prepare('DELETE FROM emp_files WHERE id=?').run(d.id)); db.prepare("UPDATE users SET emp_id='' WHERE emp_id=?").run(id); return e.no + ' ' + e.name + ' was deleted'; } },
-  'payroll.saveEmployee': { need: 'payroll', pay: true, run: (s, a, p) => { const shift = tk.cleanShift(a.shift); const e = payroll.saveEmployee(p, { id: str(a.id, 20), name: str(a.name, 100), no: str(a.no, 20), position: str(a.position, 80), rateType: a.rateType, monthly: sInt(a.monthly), daily: sInt(a.daily), allowance: sInt(a.allowance), deminimis: sInt(a.deminimis), tin: str(a.tin, 30), sssNo: str(a.sssNo, 30), phicNo: str(a.phicNo, 30), hdmfNo: str(a.hdmfNo, 30), hired: str(a.hired, 10), contact: a.contact && typeof a.contact === 'object' ? a.contact : undefined, leaveDays: a.leaveDays, leaveCredits: a.leaveCredits && typeof a.leaveCredits === 'object' ? a.leaveCredits : undefined, type: str(a.type, 20), sss: a.sss !== false, phic: a.phic !== false, hdmf: a.hdmf !== false, mwe: !!a.mwe, status: a.status }); if (shift) e.shift = shift; else delete e.shift; if (a.photo === '') { delPic('pe-' + e.id); e.photoV = 0; } else if (typeof a.photo === 'string') { setPic('pe-' + e.id, picCheck(a.photo, FACE_MAX)); e.photoV = (e.photoV || 0) + 1; } return e.no + ' ' + e.name; } },
+  'payroll.saveEmployee': { need: 'payroll', pay: true, run: (s, a, p, u) => { const shift = tk.cleanShift(a.shift); const ex0 = a.id ? p.employees.find(x => x.id === str(a.id, 20)) : null, snap0 = ex0 ? hrx.hxSnap(ex0) : null; const e = payroll.saveEmployee(p, { id: str(a.id, 20), name: str(a.name, 100), no: str(a.no, 20), position: str(a.position, 80), rateType: a.rateType, monthly: sInt(a.monthly), daily: sInt(a.daily), allowance: sInt(a.allowance), deminimis: sInt(a.deminimis), tin: str(a.tin, 30), sssNo: str(a.sssNo, 30), phicNo: str(a.phicNo, 30), hdmfNo: str(a.hdmfNo, 30), hired: str(a.hired, 10), contact: a.contact && typeof a.contact === 'object' ? a.contact : undefined, leaveDays: a.leaveDays, leaveCredits: a.leaveCredits && typeof a.leaveCredits === 'object' ? a.leaveCredits : undefined, type: str(a.type, 20), sss: a.sss !== false, phic: a.phic !== false, hdmf: a.hdmf !== false, mwe: !!a.mwe, status: a.status }); if (shift) e.shift = shift; else delete e.shift; if (a.photo === '') { delPic('pe-' + e.id); e.photoV = 0; } else if (typeof a.photo === 'string') { setPic('pe-' + e.id, picCheck(a.photo, FACE_MAX)); e.photoV = (e.photoV || 0) + 1; } if (snap0) hrx.logChanges(p, e, snap0, u.name, todayP(p)); return e.no + ' ' + e.name; } },
   'payroll.saveSettings': { need: 'payroll', pay: true, run: (s, a, p) => { payroll.saveSettings(p, { factor: N(a.factor), schedule: a.schedule, govTiming: a.govTiming }); return 'Payroll settings'; } },
   'payroll.postRun': { need: 'payroll', pay: true, run: (s, a, p) => { const r = payroll.postRun(s, p, { type: a.type, from: str(a.from, 10), to: str(a.to, 10), payDate: str(a.payDate, 10), idx: N(a.idx), label: str(a.label, 100), project: str(a.project, 100), cc: str(a.cc, 20), inputs: cleanInputs(a.inputs) }); return r.label + ' (' + r.slips.length + ' employees)'; } },
   'payroll.payRun': { need: 'payroll', pay: true, run: (s, a, p) => { const r = payroll.payRun(s, p, { runId: str(a.runId, 20), date: str(a.date, 10), account: str(a.account, 20) }); return r.label; } },
@@ -381,12 +419,83 @@ function hrOnlyState(user) {
   const S = STATE, st = S.settings, pay = canDo(user, 'payroll'), tm = !!user.can_teams;
   const base = { v: S.v, example: false, seq: S.seq, settings: { name: st.name, tin: st.tin, address: st.address, currency: st.currency, vatRegistered: st.vatRegistered, vatRate: st.vatRate, defaults: st.defaults, prefixes: st.prefixes, lockDate: st.lockDate },
     accounts: pay ? S.accounts : [], entries: [], docs: [], moves: [], recons: [], assets: [], accruals: [], recurring: [], parties: [], items: [], orders: [], warehouses: [], costCenters: pay ? S.costCenters : [], projects: pay || tm ? S.projects : [], tasks: tm ? S.tasks : [], attach: [] };
-  if (tm) { const l = liteBooks(['quote', 'jo']); Object.assign(base, l, { accounts: pay ? S.accounts : l.accounts, costCenters: l.costCenters }); }
+  if (tm) {
+    const T = new Set(tileLimited(user, 'teams') ? modsOf(user).teams : TEAM_MODS), l = liteBooks([...(T.has('quotes') ? ['quote'] : []), ...(T.has('jobs') ? ['jo'] : [])]);
+    Object.assign(base, l, { accounts: pay ? S.accounts : l.accounts, costCenters: l.costCenters, tasks: T.has('tracker') ? S.tasks : [], projects: pay || T.has('projects') || T.has('tracker') || T.has('quotes') || T.has('jobs') ? S.projects : [] });
+  }
   return base;
+}
+/* Which module of Accounting (or Teams) an action belongs to. Used to hold a limited login to the modules it was given. */
+function opMods(s, name, a) {
+  const docK = id => { const d = (s.docs || []).find(x => x.id === str(id, 20)); return d ? d.kind : ''; }, ordK = id => { const o = (s.orders || []).find(x => x.id === str(id, 20)); return o ? o.kind : ''; };
+  const dm = k => (k === 'bill' ? 'purchases' : 'sales'), om = k => (k === 'po' ? 'purchases' : k === 'jo' ? 'projects' : 'sales');
+  const tm = k => (k === 'jo' ? 'jobs' : 'quotes');
+  const acct = m => ({ acct: m });
+  switch (name) {
+    case 'createDoc': case 'reissueDoc': return acct(dm(a.kind));
+    case 'recordPayment': case 'voidDoc': case 'progressBill': return acct(dm(docK(a.docId || a.id)));
+    case 'createCredit': case 'createDelivery': case 'receiveDeposit': return acct('sales');
+    case 'landedCost': return acct('purchases');
+    case 'saveOrder': return { acct: om(a.id ? ordK(a.id) : a.kind), teams: tm(a.id ? ordK(a.id) : a.kind) };
+    case 'setOrderStatus': case 'convertOrder': return { acct: om(ordK(a.id)), teams: tm(ordK(a.id)) };
+    case 'followUpOrder': return { acct: om(ordK(a.id)), teams: 'jobs' };
+    case 'saveParty': return acct('contacts');
+    case 'saveItem': case 'adjustStock': case 'saveWarehouse': case 'transferStock': return acct('inventory');
+    case 'saveAsset': case 'deleteAsset': case 'runDepreciation': case 'undoDepreciation': case 'disposeAsset': return acct('assets');
+    case 'postEntry': case 'reverseEntry': case 'reclassify': return acct('journal');
+    case 'saveRecurring': case 'deleteRecurring': case 'runRecurring': return acct('recurring');
+    case 'saveAccrual': case 'reverseAccrual': case 'settleAccrual': case 'cancelAccrual': return acct('accruals');
+    case 'pettyReplenish': case 'pettyDecide': return acct('petty');
+    case 'saveRecon': case 'deleteRecon': return acct('bank');
+    case 'addAccount': case 'saveCostCenter': return acct('accounts');
+    case 'saveProject': return { acct: 'projects', teams: 'projects' };
+    case 'saveTask': case 'setTaskStatus': case 'deleteTask': return { acct: 'projects', teams: 'tracker' };
+    case 'setBudget': return acct('projects');
+    case 'addAttachment': case 'deleteAttachment': {
+      let ref = String(a.ref || ''), rid = str(a.rid, 20);
+      if (name === 'deleteAttachment') { const x = (s.attach || []).find(y => y.id === str(a.id, 20)); if (!x) return {}; ref = x.ref; rid = x.rid; }
+      if (ref === 'doc') return acct(dm(docK(rid))); if (ref === 'order') return { acct: om(ordK(rid)), teams: tm(ordK(rid)) };
+      if (ref === 'entry') return acct('journal'); if (ref === 'party') return acct('contacts'); return {};
+    }
+  }
+  return {}; // administrator-only actions (settings, import, restore) are held back by their role
+}
+function modCheck(user, name, a, teamsOnly) {
+  if (user.role === 'admin' || /^(hr|payroll)\./.test(name)) return;
+  const m = opMods(STATE, name, a), no = () => { const e = new Error('Your login does not include that part of the system.'); e.status = 403; throw e; };
+  if (hasAcct(user)) {
+    if (!tileLimited(user, 'acct')) return; // every Accounting module
+    if (m.acct && modOn(user, 'acct', m.acct)) return;
+    if (m.teams && modOn(user, 'teams', m.teams)) return;
+    no();
+  }
+  if (teamsOnly) { if (!tileLimited(user, 'teams')) return; if (m.teams && modOn(user, 'teams', m.teams)) return; no(); } // Teams-only logins are also checked by teamsCheck
+}
+/* A limited Accounting login gets only the tables its modules read, and only the document types that belong to them. */
+function limitedState(user) {
+  const S = STATE, A = new Set(tileLimited(user, 'acct') ? modsOf(user).acct : ACCT_MODS), T = new Set(!hasTeams(user) ? [] : tileLimited(user, 'teams') ? modsOf(user).teams : TEAM_MODS);
+  const has = (...m) => m.some(x => A.has(x)), tm = (...m) => m.some(x => T.has(x));
+  const wide = has('overview', 'find', 'reports');
+  const inv = wide || has('sales', 'contacts'), bil = wide || has('purchases', 'contacts');
+  const ordKinds = new Set([...(has('sales') ? ['quote', 'so'] : []), ...(has('purchases') ? ['po'] : []), ...(has('projects') ? ['jo'] : []), ...(wide ? ['quote', 'so', 'po', 'jo'] : []), ...(tm('quotes') ? ['quote'] : []), ...(tm('jobs') ? ['jo'] : [])]);
+  const docs = S.docs.filter(d => (d.kind === 'bill' ? bil : inv)), orders = (S.orders || []).filter(o => ordKinds.has(o.kind));
+  const seesSup = wide || has('purchases', 'contacts', 'inventory', 'journal', 'ledger', 'bank', 'petty', 'accounts');
+  const entries = wide || has('journal', 'ledger', 'bank', 'accounts', 'petty') ? S.entries : [];
+  const out = Object.assign({}, S, {
+    parties: seesSup ? S.parties : S.parties.filter(p => p.kind !== 'supplier'),
+    items: wide || has('sales', 'purchases', 'inventory') || tm('quotes', 'jobs') ? S.items : [],
+    docs, orders, entries,
+    moves: wide || has('inventory', 'sales', 'purchases') ? S.moves : [], recons: wide || has('bank') ? S.recons : [], assets: wide || has('assets') ? S.assets : [],
+    accruals: wide || has('accruals') ? S.accruals : [], recurring: wide || has('recurring') ? S.recurring : [], petty: wide || has('petty') ? S.petty : [],
+    tasks: has('projects') || wide || tm('tracker', 'projects') ? S.tasks : [], budgets: wide || has('projects') ? S.budgets : undefined });
+  const ids = { doc: new Set(docs.map(d => d.id)), order: new Set(orders.map(o => o.id)), entry: new Set(entries.map(e => e.id)), party: new Set(out.parties.map(p => p.id)) };
+  out.attach = (S.attach || []).filter(x => ids[x.ref] && ids[x.ref].has(x.rid));
+  return out;
 }
 function stateFor(user) {
   if (user.role !== 'admin' && !hasAcct(user)) return hrOnlyState(user);
-  if (user.role !== 'sales') return STATE;
+  if (user.role !== 'admin' && (tileLimited(user, 'acct') || tileLimited(user, 'teams'))) return limitedState(user);
+  return STATE;
   const S = STATE, st = S.settings;
   return Object.assign({ v: S.v, example: false, seq: S.seq, settings: { name: st.name, tin: st.tin, address: st.address, currency: st.currency, vatRegistered: st.vatRegistered, vatRate: st.vatRate, defaults: st.defaults, prefixes: st.prefixes, lockDate: st.lockDate },
     entries: [], docs: [], moves: [], recons: [], assets: [], accruals: [], recurring: [], budgets: undefined }, liteBooks(['quote']));
@@ -399,8 +508,8 @@ function runOp(user, name, args) {
   const teamsOp = !hasAcct(user) && !!user.can_teams && TEAMS_OPS.has(name);
   if (teamsOp && !TASK_OPS.has(name) && STATE) { try { teamsCheck(STATE, name, args || {}); } catch (e) { e.status = 403; throw e; } }
   if (user.role !== 'admin' && !hasAcct(user) && !/^(hr|payroll)\./.test(name) && !teamsOp && !mineOp) { const e = new Error('Your login does not include Accounting.'); e.status = 403; throw e; }
-  if (user.role === 'sales' && !name.startsWith('hr.') && !mineOp) { if (!STATE) bad('The business has not been set up yet.'); try { salesCheck(STATE, name, args || {}); } catch (e) { e.status = 403; throw e; } }
   else if (!teamsOp && !mineOp && !canDo(user, op.need)) { const e = new Error(op.need === 'payroll' ? 'You do not have payroll access.' : 'Your role does not allow this.'); e.status = 403; throw e; }
+  if (STATE && !op.hr && !mineOp) modCheck(user, name, args || {}, teamsOp);
   if (!STATE) bad('The business has not been set up yet.');
   if (op.hr) { // time records only: the books are not touched, so they are not copied or re-checked
     const nextPay = structuredClone(PAY); let d; try { d = op.run(null, args || {}, nextPay, user); } catch (e) { if (!e.status) e.status = 400; throw e; }
@@ -417,7 +526,9 @@ function runOp(user, name, args) {
   if (nextPay) nextPay.runs.forEach(x => { if (!had.runs.has(x.id)) { x.by = user.name; x.at = now; } });
   const chk = core.integrity(next);
   if (!chk.ok) bad('That change would put the books out of balance, so it was not saved. (' + chk.issues[0] + ')');
-  commit(next, nextPay, { user, action: name, detail });
+  const wipes = name === 'clearBooks' || name === 'loadExample' || name === 'restore';
+  SKIP_ACT = wipes; try { commit(next, nextPay, { user, action: name, detail }); } finally { SKIP_ACT = false; }
+  if (wipes) act.reset(STATE);
   if (prevAs) for (const k of STATE.tasks || []) if (k.assignee && k.assignee !== user.username && prevAs.get(k.id) !== k.assignee) { const r = db.prepare('SELECT id FROM users WHERE username=? AND active=1').get(k.assignee); if (r) pushTo([r.id], { type: 'task', title: 'New task for you', body: k.title + (k.due ? ' (due ' + k.due + ')' : ''), tag: 'tcn-task-' + k.id }); }
   return detail;
 }
@@ -433,6 +544,36 @@ const sha = t => crypto.createHash('sha256').update(t).digest('hex');
 const userCount = () => db.prepare('SELECT COUNT(*) c FROM users').get().c;
 const chatRate = new Map();
 const hasAcct = u => u.role === 'admin' || !!u.can_acct;
+/* Modules: inside a tile (Accounting, Teams, Management) a login gets either every module or only the ones an administrator picked. Nothing stored means every module. */
+const ACCT_MODS = ['overview', 'find', 'sales', 'contacts', 'purchases', 'projects', 'inventory', 'assets', 'journal', 'recurring', 'accruals', 'petty', 'ledger', 'bank', 'accounts', 'reports'];
+const TEAM_MODS = ['tracker', 'projects', 'quotes', 'jobs'], MGMT_MODS = ['mgmt', 'mgact'], TILE_MODS = { acct: ACCT_MODS, teams: TEAM_MODS, mgmt: MGMT_MODS };
+function modsOf(u) {
+  let m = null; try { m = JSON.parse(u.mods || 'null'); } catch (e) { m = null; }
+  const out = {}; if (m && typeof m === 'object' && !Array.isArray(m)) for (const t of Object.keys(TILE_MODS)) if (Array.isArray(m[t])) out[t] = m[t].filter(x => TILE_MODS[t].includes(x));
+  if (Array.isArray(out.acct) && !Array.isArray(out.teams)) out.teams = []; // a login held to some Accounting modules gets no Teams tile unless one is given
+  return out;
+}
+/* b is {acct: [...] | null, teams: [...] | null, mgmt: [...] | null}; a tile left out keeps what the person already had. Returns the JSON to store, or null for "every module everywhere". */
+function cleanMods(t, b, role) {
+  if (role === 'admin') return null;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad('That module choice is not valid.');
+  const cur = t ? (() => { try { return JSON.parse(t.mods || 'null') || {}; } catch (e) { return {}; } })() : {}, out = {};
+  for (const tile of Object.keys(TILE_MODS)) {
+    const v = Object.hasOwn(b, tile) ? b[tile] : cur[tile];
+    if (v === null || v === undefined) continue;
+    if (!Array.isArray(v)) bad('That module choice is not valid.');
+    const list = [...new Set(v.map(String))]; if (list.some(x => !TILE_MODS[tile].includes(x))) bad('That module choice is not valid.');
+    if (!list.length && tile !== 'teams') bad('Choose at least one module, or switch that tile to all modules.');
+    out[tile] = list;
+  }
+  return Object.keys(out).length ? JSON.stringify(out) : null;
+}
+const tileLimited = (u, tile) => u.role !== 'admin' && Array.isArray(modsOf(u)[tile]);
+const modOn = (u, tile, m) => !tileLimited(u, tile) || modsOf(u)[tile].includes(m);
+const acctLimited = u => hasAcct(u) && tileLimited(u, 'acct');
+const mgOverview = u => u.role === 'admin' || (modOn(u, 'mgmt', 'mgmt') && !acctLimited(u)); // the overview sums the whole books, so it needs all of Accounting
+const mgActivity = u => u.role === 'admin' || modOn(u, 'mgmt', 'mgact');
+const canManage = u => u.role === 'admin' || (u.role === 'management' && hasAcct(u) && (mgOverview(u) || mgActivity(u))); // the Management area: administrators and the Management role (owners, auditors)
 const hasTeams = u => hasAcct(u) || !!u.can_teams;
 const TASK_OPS = new Set(['saveTask', 'setTaskStatus', 'deleteTask']);
 /* Teams logins may also create projects, quotations and job orders. They stay in the same books, so Accounting sees and converts them. */
@@ -444,7 +585,8 @@ function teamsCheck(s, name, a) {
   if (name === 'followUpOrder') { const o = find(a.id); if (!o || o.kind !== 'quote' || str(a.to, 4) !== 'jo') bad('Your login can only create a job order from a quotation.'); }
 }
 const hasHr = u => u.role === 'admin' || !!u.can_hr || (!!u.can_payroll && u.role !== 'sales');
-const pub = u => ({ id: u.id, username: u.username, name: u.name, role: u.role, active: !!u.active, payroll: u.role === 'admin' || (!!u.can_payroll && u.role !== 'sales'), payrollFlag: !!u.can_payroll, acct: hasAcct(u), teams: hasTeams(u), teamsFlag: !!u.can_teams, hr: hasHr(u), acctFlag: !!u.can_acct, hrFlag: !!u.can_hr, empId: u.emp_id || '' });
+const has2fa = id => !!db.prepare('SELECT 1 FROM user_2fa WHERE user_id=? AND enabled=1').get(id);
+const pub = u => ({ twofa: has2fa(u.id), id: u.id, username: u.username, name: u.name, role: u.role, active: !!u.active, payroll: u.role === 'admin' || (!!u.can_payroll && u.role !== 'sales'), payrollFlag: !!u.can_payroll, acct: hasAcct(u), mods: u.role === 'admin' ? {} : modsOf(u), teams: hasTeams(u) && (u.role === 'admin' || !tileLimited(u, 'teams') || modsOf(u).teams.length > 0), teamsFlag: !!u.can_teams, hr: hasHr(u), acctFlag: !!u.can_acct, hrFlag: !!u.can_hr, empId: u.emp_id || '' });
 const allUsers = () => db.prepare('SELECT * FROM users ORDER BY id').all().map(pub);
 function validUsername(u) { if (!/^[A-Za-z0-9._@+-]{3,60}$/.test(u || '')) bad('Username must be 3 to 60 characters: letters, numbers and . _ @ + -'); return u; }
 function validPassword(p, username) { if (typeof p !== 'string' || p.length < 8 || p.length > 200) bad('Password must be at least 8 characters.'); if (!strongEnough(p, username)) bad('That password is too easy to guess. Use a longer one that is not a common word or your username.'); return p; }
@@ -459,14 +601,15 @@ function startSession(res, userId, req) {
   const token = crypto.randomBytes(32).toString('base64url');
   db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').run(sha(token), userId, Date.now() + SESSION_DAYS * 864e5);
   const secure = SECURE_COOKIES || (req.headers['x-forwarded-proto'] || '').split(',')[0] === 'https';
-  res.setHeader('Set-Cookie', 'tcn_sid=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + SESSION_DAYS * 86400 + (secure ? '; Secure' : ''));
+  res.setHeader('Set-Cookie', COOKIE + '=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + SESSION_DAYS * 86400 + (secure ? '; Secure' : ''));
 }
 function sessionUser(req) {
-  const m = /(?:^|;\s*)tcn_sid=([^;]+)/.exec(req.headers.cookie || ''); if (!m) return null;
+  const m = new RegExp('(?:^|;\\s*)' + COOKIE + '=([^;]+)').exec(req.headers.cookie || ''); if (!m) return null;
   const r = db.prepare('SELECT u.*, s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?').get(sha(m[1]));
   if (!r || r.expires_at < Date.now() || !r.active) return null;
   return r;
 }
+const totp = require('./totp');
 const fails = new Map();
 function ipOf(req) { return (TRUST_PROXY && (req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress || ''; }
 const WINDOW = 15 * 60e3;
@@ -501,13 +644,16 @@ function serveStatic(req, res, pathname) {
   fs.createReadStream(file).pipe(res);
 }
 
+const off = require('./offline.js')({ db, DATA_DIR, BOOK_T, PAY_T, OFFLINE_MODE, version: require('./package.json').version, core, getMeta, putMeta, loadAll, getState: () => STATE, bumpHrev: () => { HREV++; }, logAudit, bad: m => bad(m), readJson, send, sha });
 async function api(req, res, pathname, query) {
   const method = req.method;
   if (method !== 'GET' && (req.headers['x-requested-with'] !== 'tcn' || !/json/.test(req.headers['content-type'] || ''))) return send(res, 400, { error: 'Bad request.' });
   if (method !== 'GET' && req.headers.origin) { let oh = ''; try { oh = new URL(req.headers.origin).host; } catch (e) { /* bad origin */ } if (oh !== req.headers.host) return send(res, 403, { error: 'Bad request.' }); }
   const user = sessionUser(req);
+  const lock = off.gate(method, pathname); if (lock) return send(res, 423, { error: lock });
+  if (await off.handle(req, res, pathname, method, user)) return;
 
-  if (pathname === '/api/session' && method === 'GET') return send(res, 200, { setupNeeded: userCount() === 0, setupCode: !!SETUP_CODE && userCount() === 0, sample: SAMPLE_MODE ? SAMPLE_USERS.map(u => ({ username: u.username, name: u.name, role: u.role, password: u.password, note: u.note })) : null, user: user ? pub(user) : null });
+  if (pathname === '/api/session' && method === 'GET') return send(res, 200, { setupNeeded: userCount() === 0, setupCode: !!SETUP_CODE && userCount() === 0, sample: SAMPLE_MODE ? SAMPLE_USERS.map(u => ({ username: u.username, name: u.name, role: u.role, password: u.password, note: u.note })) : null, user: user ? pub(user) : null, offline: off.publicInfo() });
 
   if (pathname === '/api/setup' && method === 'POST') {
     if (userCount() > 0) return send(res, 403, { error: 'Setup has already been completed.' });
@@ -536,20 +682,48 @@ async function api(req, res, pathname, query) {
     const ok = u && u.active && checkPw(String(b.password || ''), u.pw_hash);
     if (!u || !u.active) crypto.scryptSync('x', 'y', 64, { N: 16384, r: 8, p: 1 });
     if (!ok) { noteFail(key); noteFail(ikey); logAudit({ id: null, name: uname.slice(0, 60) }, 'loginFailed', ipOf(req).slice(0, 60)); return send(res, 401, { error: 'Wrong username or password.' }); }
-    fails.delete(key); startSession(res, u.id, req); logAudit(u, 'login', '');
+    const tf = db.prepare('SELECT * FROM user_2fa WHERE user_id=? AND enabled=1').get(u.id);
+    if (tf) {
+      if (!String(b.code || '').trim()) return send(res, 200, { need2fa: true });
+      const st = totp.verify(tf.secret, b.code, Date.now(), tf.last_step);
+      if (!st) { noteFail(key); noteFail(ikey); logAudit(u, 'loginFailed', 'wrong two-factor code'); return send(res, 401, { error: 'That code is not right. Open your authenticator app and use the newest 6-digit code.' }); }
+      db.prepare('UPDATE user_2fa SET last_step=? WHERE user_id=?').run(st, u.id);
+    }
+    fails.delete(key); startSession(res, u.id, req); logAudit(u, 'login', tf ? 'two-factor' : '');
     return send(res, 200, { user: pub(u) });
   }
 
   if (!user) return send(res, 401, { error: 'Please sign in.' });
 
   if (pathname === '/api/logout' && method === 'POST') {
-    const m = /tcn_sid=([^;]+)/.exec(req.headers.cookie || ''); if (m) db.prepare('DELETE FROM sessions WHERE token_hash=?').run(sha(m[1]));
-    return send(res, 200, { ok: true }, { 'Set-Cookie': 'tcn_sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+    const m = new RegExp(COOKIE + '=([^;]+)').exec(req.headers.cookie || ''); if (m) db.prepare('DELETE FROM sessions WHERE token_hash=?').run(sha(m[1]));
+    return send(res, 200, { ok: true }, { 'Set-Cookie': COOKIE + '=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
   }
 
+  if (pathname === '/api/activity' && method === 'GET') {
+    if (!canManage(user)) return send(res, 403, { error: 'Only administrators and owners or auditors can see the activity log.' });
+    let g = k => query.get(k) || '';
+    if (!mgActivity(user)) g = k => (k === 'limit' ? '8' : ''); // overview only: the latest few, no searching or paging
+    return send(res, 200, act.list({ party_id: g('party_id'), party: g('party'), project: g('project'), user: g('user'), kinds: g('kinds') ? g('kinds').split(',').filter(k => /^[a-z]{3,10}$/.test(k)).slice(0, 8) : [], before: Number(g('before')) || 0, limit: Number(g('limit')) || 60 }));
+  }
+  if (pathname === '/api/activity/meta' && method === 'GET') {
+    if (!canManage(user) || !mgActivity(user)) return send(res, 403, { error: 'Only administrators and owners or auditors can see the activity log.' });
+    return send(res, 200, { clients: act.clients(), people: act.people() });
+  }
+  if (pathname === '/api/mgmt/layout') {
+    if (!canManage(user)) return send(res, 403, { error: 'Only administrators and owners or auditors can use the overview.' });
+    const all = getMeta('mg_layout') || {}, key = String(user.id);
+    if (method === 'GET') return send(res, 200, { layout: Array.isArray(all[key]) ? all[key] : null });
+    if (method === 'PUT') {
+      const b = await readJson(req, 1e4);
+      if (b.layout === null) delete all[key];
+      else { if (!Array.isArray(b.layout) || b.layout.length > 40 || b.layout.some(x => !/^[a-z]{2,12}$/.test(String(x)))) return send(res, 400, { error: 'That layout is not valid.' }); all[key] = [...new Set(b.layout.map(String))]; }
+      putMeta.run('mg_layout', JSON.stringify(all)); return send(res, 200, { layout: all[key] || null });
+    }
+  }
   if (pathname === '/api/state' && method === 'GET') {
-    if (Number(query.get('rev')) === REV) return send(res, 200, { rev: REV, unchanged: true });
-    return send(res, 200, { rev: REV, state: stateFor(user) });
+    if (Number(query.get('rev')) === REV) return send(res, 200, { rev: REV, unchanged: true, offline: off.publicInfo() });
+    return send(res, 200, { rev: REV, state: stateFor(user), offline: off.publicInfo() });
   }
   const pm = /^\/api\/pic\/([A-Za-z0-9-]+)$/.exec(pathname);
   if (pm && method === 'GET') {
@@ -582,7 +756,7 @@ async function api(req, res, pathname, query) {
   }
   const am = /^\/api\/attachment\/(t\d+)$/.exec(pathname);
   if (am && method === 'GET') {
-    const meta = STATE && STATE.attach.find(x => x.id === am[1]); if (!hasAcct(user)) return send(res, 403, { error: 'Your login does not include Accounting.' }); if (meta && user.role === 'sales' && !(meta.ref === 'order' && (STATE.orders.find(o => o.id === meta.rid) || {}).kind === 'quote')) return send(res, 403, { error: 'Your role does not allow this.' }); const r = meta && db.prepare('SELECT data FROM attach_data WHERE id=?').get(am[1]); if (!r) return send(res, 404, { error: 'File not found.' });
+    const meta = STATE && STATE.attach.find(x => x.id === am[1]); if (!hasAcct(user)) return send(res, 403, { error: 'Your login does not include Accounting.' }); const r = meta && db.prepare('SELECT data FROM attach_data WHERE id=?').get(am[1]); if (!r) return send(res, 404, { error: 'File not found.' });
     res.writeHead(200, { 'Content-Type': meta.type, 'Content-Disposition': 'attachment; filename="' + meta.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '_') + '"', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'private, no-store' }); return res.end(Buffer.from(r.data, 'base64'));
   }
   if (pathname === '/api/push/key' && method === 'GET') return send(res, 200, { key: vapidKeys().pub });
@@ -602,11 +776,11 @@ async function api(req, res, pathname, query) {
     const todo = (STATE.tasks || []).filter(k => k.assignee === user.username && k.status !== 'done').map(k => ({ id: k.id, title: k.title, due: k.due || '', status: k.status, priority: k.priority, project: ((STATE.projects || []).find(p => p.id === k.projectId) || {}).name || '' }));
     if (!emp) return send(res, 200, { linked: false, todo });
     const sh = tk.shiftFor(PAY, emp), now = tk.nowLocal(sh.tz), from = tk.addDay(now.date, -75), me = emp.id;
-    const mini = { settings: { schedule: PAY.settings.schedule, factor: PAY.settings.factor, hoursPerDay: PAY.settings.hoursPerDay, shift: PAY.settings.shift }, employees: [{ id: emp.id, photoV: emp.photoV || 0, name: emp.name, no: emp.no, position: emp.position, status: emp.status, hired: emp.hired, rateType: emp.rateType, monthly: 0, daily: 0, leaveDays: emp.leaveDays, leaveCredits: emp.leaveCredits, type: emp.type, shift: emp.shift, docs: emp.docs || [], contact: emp.contact || {}, tin: emp.tin || '', sssNo: emp.sssNo || '', phicNo: emp.phicNo || '', hdmfNo: emp.hdmfNo || '' }],
+    const mini = { settings: { schedule: PAY.settings.schedule, factor: PAY.settings.factor, hoursPerDay: PAY.settings.hoursPerDay, shift: PAY.settings.shift, shifts: PAY.settings.shifts || [], nd: PAY.settings.nd, benefitLeave: PAY.settings.benefitLeave, carryMax: PAY.settings.carryMax }, employees: [{ id: emp.id, shiftId: emp.shiftId, nd: emp.nd, photoV: emp.photoV || 0, name: emp.name, no: emp.no, position: emp.position, status: emp.status, hired: emp.hired, rateType: emp.rateType, monthly: 0, daily: 0, leaveDays: emp.leaveDays, leaveCredits: emp.leaveCredits, type: emp.type, shift: emp.shift, docs: emp.docs || [], contact: emp.contact || {}, tin: emp.tin || '', sssNo: emp.sssNo || '', phicNo: emp.phicNo || '', hdmfNo: emp.hdmfNo || '' }],
       holidays: PAY.holidays.filter(h => h.date >= from), leaves: PAY.leaves.filter(l => l.emp === me && l.date >= from.slice(0, 4) + '-01-01'), dtr: PAY.dtr.filter(r => r.emp === me && r.date >= from), lreq: PAY.lreq.filter(q => q.emp === me).slice(-30), seq: {} };
-    const bal = payroll.leaveBalances({ employees: [emp], leaves: PAY.leaves }, now.date.slice(0, 4))[0];
+    const bal = payroll.leaveBalances({ employees: [emp], leaves: PAY.leaves, settings: PAY.settings }, now.date.slice(0, 4))[0];
     const slips = PAY.runs.filter(r => r.status === 'posted' && (r.slips || []).some(x => x.empId === me)).slice(-24).reverse().map(r => ({ id: r.id, type: r.type, label: r.label, from: r.from, to: r.to, payDate: r.payDate, slips: r.slips.filter(x => x.empId === me) }));
-    return send(res, 200, { linked: true, todo, now, shift: sh, clock: tk.clockCfg(PAY), payroll: mini, slips, balance: { credit: bal.credit, paid: bal.paid, unpaid: bal.unpaid, left: bal.left, byType: bal.byType }, schedule: PAY.settings.schedule, petty: (STATE.petty || []).filter(c => c.emp === me).slice(-40).reverse(), pettyCats: core.PETTY_CATS.map(c => [c[0], c[1]]), vatRegistered: !!STATE.settings.vatRegistered });
+    return send(res, 200, { linked: true, todo, now, shift: sh, clock: tk.clockCfg(PAY), payroll: mini, slips, balance: { credit: bal.credit, carry: bal.carry, paid: bal.paid, unpaid: bal.unpaid, left: bal.left, byType: bal.byType, benefit: bal.benefit }, policies: (PAY.policies || []).map(x => { const st = hrx.policyStatus(PAY, emp).find(y => y.id === x.id); return { id: x.id, title: x.title, body: x.body, v: x.v || 1, date: x.date, signed: st.signed, at: st.at, old: st.old }; }), boss: ((hrx.reportsTo(PAY, emp) || {}).name) || '', schedule: PAY.settings.schedule, petty: (STATE.petty || []).filter(c => c.emp === me).slice(-40).reverse(), pettyCats: core.PETTY_CATS.map(c => [c[0], c[1]]), vatRegistered: !!STATE.settings.vatRegistered });
   }
   if (pathname === '/api/payroll' && method === 'GET') {
     if (!canDo(user, 'payroll')) return send(res, 403, { error: 'You do not have payroll access.' });
@@ -623,13 +797,34 @@ async function api(req, res, pathname, query) {
     return send(res, 200, out);
   }
 
+  if (pathname === '/api/2fa/start' && method === 'POST') {
+    if (has2fa(user.id)) return send(res, 400, { error: 'Two-factor sign-in is already on.' });
+    const secret = totp.newSecret(); db.prepare('INSERT INTO user_2fa(user_id,secret,enabled,last_step) VALUES(?,?,0,0) ON CONFLICT(user_id) DO UPDATE SET secret=excluded.secret, enabled=0, last_step=0').run(user.id, secret);
+    return send(res, 200, { secret: secret.match(/.{1,4}/g).join(' '), uri: totp.uri(secret, user.username, 'TCN Accounting') });
+  }
+  if (pathname === '/api/2fa/enable' && method === 'POST') {
+    const b = await readJson(req, 1e4), k = 'tf|' + user.id; if (throttled(k)) return send(res, 429, { error: 'Too many attempts. Try again in 15 minutes.' });
+    const r = db.prepare('SELECT * FROM user_2fa WHERE user_id=?').get(user.id); if (!r || r.enabled) return send(res, 400, { error: 'Start the setup first.' });
+    const st = totp.verify(r.secret, b.code, Date.now(), 0); if (!st) { noteFail(k); return send(res, 400, { error: 'That code is not right. Check the 6-digit code in your app and try again.' }); }
+    db.prepare('UPDATE user_2fa SET enabled=1, last_step=? WHERE user_id=?').run(st, user.id); fails.delete(k); logAudit(user, '2fa', 'Turned on two-factor sign-in');
+    return send(res, 200, { ok: true });
+  }
+  if (pathname === '/api/2fa/disable' && method === 'POST') {
+    const b = await readJson(req, 1e4), k = 'tf|' + user.id; if (throttled(k)) return send(res, 429, { error: 'Too many attempts. Try again in 15 minutes.' });
+    const row = db.prepare('SELECT * FROM users WHERE id=?').get(user.id), r = db.prepare('SELECT * FROM user_2fa WHERE user_id=? AND enabled=1').get(user.id);
+    if (!r) return send(res, 400, { error: 'Two-factor sign-in is not on.' });
+    if (!checkPw(String(b.password || ''), row.pw_hash) || !totp.verify(r.secret, b.code, Date.now(), r.last_step)) { noteFail(k); return send(res, 400, { error: 'Your password or code is not right.' }); }
+    db.prepare('DELETE FROM user_2fa WHERE user_id=?').run(user.id); fails.delete(k); logAudit(user, '2fa', 'Turned off two-factor sign-in');
+    return send(res, 200, { ok: true });
+  }
+
   if (pathname === '/api/password' && method === 'POST') {
     const b = await readJson(req, 1e5); const pkey = 'pw|' + user.id;
     if (throttled(pkey)) return send(res, 429, { error: 'Too many attempts. Try again in 15 minutes.' });
     const row = db.prepare('SELECT * FROM users WHERE id=?').get(user.id);
     if (!checkPw(String(b.current || ''), row.pw_hash)) { noteFail(pkey); return send(res, 400, { error: 'Your current password is not right.' }); }
     db.prepare('UPDATE users SET pw_hash=? WHERE id=?').run(hashPw(validPassword(b.password, row.username)), user.id); fails.delete(pkey);
-    const m = /tcn_sid=([^;]+)/.exec(req.headers.cookie || '');
+    const m = new RegExp(COOKIE + '=([^;]+)').exec(req.headers.cookie || '');
     db.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').run(user.id, m ? sha(m[1]) : '');
     logAudit(user, 'password', 'Changed own password');
     return send(res, 200, { ok: true });
@@ -706,12 +901,14 @@ async function api(req, res, pathname, query) {
   if (pathname === '/api/users' && method === 'POST') {
     const b = await readJson(req, 1e5);
     const username = validUsername(b.username), name = validName(b.name), pw = validPassword(b.password, b.username);
-    if (!RANK.hasOwnProperty(b.role)) bad('Choose a role.');
+    if (!PRESET.hasOwnProperty(b.role)) bad('Choose a role.');
     if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username)) bad('That username is taken.');
-    const acct = b.acct === false ? 0 : 1, hr = b.hr ? 1 : 0, tm = b.teams ? 1 : 0, emp = cleanEmpLink(b.empId, 0);
-    if (!acct && !hr && !tm && !(b.payroll)) bad('Give this person access to Accounting, HR, Teams, or a mix.');
-    db.prepare('INSERT INTO users(username,name,role,pw_hash,active,created_at,can_payroll,can_acct,can_hr,emp_id,can_teams) VALUES(?,?,?,?,1,?,?,?,?,?,?)').run(username, name, b.role, hashPw(pw), new Date().toISOString(), b.payroll && b.role !== 'sales' ? 1 : 0, acct, hr, emp, tm);
-    logAudit(user, 'addUser', username + ' (' + b.role + (b.payroll ? ', payroll' : '') + (acct ? '' : ', no accounting') + (hr ? ', hr' : '') + (tm ? ', teams' : '') + ')');
+    const P = PRESET[b.role], on = (k, d) => (b[k] !== undefined ? (b[k] ? 1 : 0) : d); // the role decides the tiles unless the request names them; an Admin can adjust them afterwards
+    const acct = on('acct', P.acct), hr = on('hr', P.hr), tm = on('teams', P.tm), pay = b.role === 'sales' ? 0 : on('payroll', P.pay), emp = cleanEmpLink(b.empId, 0);
+    if (!acct && !hr && !tm && !pay) bad('Give this person access to Accounting, HR, Teams, or a mix.');
+    const modsJson = b.mods !== undefined ? cleanMods(null, b.mods, b.role) : null;
+    db.prepare('INSERT INTO users(username,name,role,pw_hash,active,created_at,can_payroll,can_acct,can_hr,emp_id,can_teams,mods) VALUES(?,?,?,?,1,?,?,?,?,?,?,?)').run(username, name, b.role, hashPw(pw), new Date().toISOString(), pay, acct, hr, emp, tm, modsJson);
+    logAudit(user, 'addUser', username + ' (' + b.role + (pay ? ', payroll' : '') + (acct ? '' : ', no accounting') + (hr ? ', hr' : '') + (tm ? ', teams' : '') + ')');
     return send(res, 200, { users: allUsers() });
   }
   const m = /^\/api\/users\/(\d+)$/.exec(pathname);
@@ -719,17 +916,22 @@ async function api(req, res, pathname, query) {
     const id = Number(m[1]); const t = db.prepare('SELECT * FROM users WHERE id=?').get(id); if (!t) return send(res, 404, { error: 'User not found.' });
     const b = await readJson(req, 1e5); const notes = [];
     const role = b.role !== undefined ? b.role : t.role, active = b.active !== undefined ? (b.active ? 1 : 0) : t.active;
-    let pay = b.payroll !== undefined ? (b.payroll ? 1 : 0) : t.can_payroll; if (role === 'sales') pay = 0;
-    const acct = b.acct !== undefined ? (b.acct ? 1 : 0) : t.can_acct, hr = b.hr !== undefined ? (b.hr ? 1 : 0) : t.can_hr, emp = b.empId !== undefined ? cleanEmpLink(b.empId, id) : t.emp_id, tm = b.teams !== undefined ? (b.teams ? 1 : 0) : t.can_teams;
+    if (!PRESET.hasOwnProperty(role)) bad('Choose a role.');
+    const P = PRESET[role], changed = role !== t.role; // a new role resets the tiles to that role's bundle (own-time HR stays as it was)
+    let pay = changed ? P.pay : b.payroll !== undefined ? (b.payroll ? 1 : 0) : t.can_payroll; if (role === 'sales') pay = 0;
+    const acct = changed ? P.acct : b.acct !== undefined ? (b.acct ? 1 : 0) : t.can_acct, hr = changed ? (P.hr || t.can_hr) : b.hr !== undefined ? (b.hr ? 1 : 0) : t.can_hr, emp = b.empId !== undefined ? cleanEmpLink(b.empId, id) : t.emp_id, tm = changed ? P.tm : b.teams !== undefined ? (b.teams ? 1 : 0) : t.can_teams;
     if (!acct && !hr && !pay && !tm && role !== 'admin') bad('Give this person access to Accounting, HR, Teams, or a mix.');
-    if (!RANK.hasOwnProperty(role)) bad('Choose a role.');
+    if (!PRESET.hasOwnProperty(role)) bad('Choose a role.');
     if (t.role === 'admin' && t.active && (role !== 'admin' || !active) && activeAdmins() <= 1) bad('There must be at least one active admin.');
     if (b.name !== undefined) db.prepare('UPDATE users SET name=? WHERE id=?').run(validName(b.name), id);
-    db.prepare('UPDATE users SET role=?, active=?, can_payroll=?, can_acct=?, can_hr=?, emp_id=?, can_teams=? WHERE id=?').run(role, active, pay, acct, hr, emp, tm, id);
+    const modsJson = b.mods !== undefined ? cleanMods(changed ? null : t, b.mods, role) : (role === 'admin' || changed ? null : t.mods || null);
+    db.prepare('UPDATE users SET role=?, active=?, can_payroll=?, can_acct=?, can_hr=?, emp_id=?, can_teams=?, mods=? WHERE id=?').run(role, active, pay, acct, hr, emp, tm, modsJson, id);
+    if (b.mods !== undefined && (modsJson || '') !== (t.mods || '')) notes.push('modules ' + (modsJson ? Object.entries(JSON.parse(modsJson)).map(([k, v]) => k + '=' + (v.join('+') || 'none')).join(' ') : 'all'));
     if (acct !== t.can_acct) notes.push(acct ? 'accounting on' : 'accounting off'); if (hr !== t.can_hr) notes.push(hr ? 'hr on' : 'hr off'); if (tm !== t.can_teams) notes.push(tm ? 'teams on' : 'teams off'); if (emp !== t.emp_id) notes.push('employee link ' + (emp || 'removed'));
     if (role !== t.role) notes.push('role ' + role); if (active !== t.active) notes.push(active ? 'reactivated' : 'deactivated'); if (pay !== t.can_payroll) notes.push(pay ? 'payroll access on' : 'payroll access off');
+    if (b.reset2fa) { db.prepare('DELETE FROM user_2fa WHERE user_id=?').run(id); notes.push('two-factor reset'); }
     if (b.password) { db.prepare('UPDATE users SET pw_hash=? WHERE id=?').run(hashPw(validPassword(b.password, t.username)), id); notes.push('password reset'); }
-    if (!active || b.password || role !== t.role) db.prepare('DELETE FROM sessions WHERE user_id=?').run(id);
+    if (!active || b.password || b.reset2fa || role !== t.role) db.prepare('DELETE FROM sessions WHERE user_id=?').run(id);
     logAudit(user, 'editUser', t.username + ': ' + (notes.join(', ') || 'updated'));
     return send(res, 200, { users: allUsers() });
   }
@@ -784,9 +986,9 @@ function shutdown() { server.close(); try { db.close(); } catch (e) { /* ignore 
 process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);
 if (SAMPLE_MODE && db.prepare('SELECT COUNT(*) c FROM users').get().c === 0) {
   const now = new Date().toISOString(), today = core.isoDate(new Date()), ids = {};
-  for (const u of SAMPLE_USERS) ids[u.username] = Number(db.prepare('INSERT INTO users(username,name,role,pw_hash,active,created_at,can_payroll,can_acct,can_hr) VALUES(?,?,?,?,1,?,?,?,?)').run(u.username, u.name, u.role, hashPw(u.password), now, u.payroll, u.acct === 0 ? 0 : 1, u.hr ? 1 : 0).lastInsertRowid);
+  for (const u of SAMPLE_USERS) ids[u.username] = Number(db.prepare('INSERT INTO users(username,name,role,pw_hash,active,created_at,can_payroll,can_acct,can_hr,can_teams) VALUES(?,?,?,?,1,?,?,?,?,?)').run(u.username, u.name, u.role, hashPw(u.password), now, u.payroll, u.acct === 0 ? 0 : 1, u.hr ? 1 : 0, u.teams ? 1 : 0).lastInsertRowid);
   const s = core.buildExample(today), p = payroll.buildExamplePayroll(s, today); s.settings.name = 'TCN Interior Solution, Inc. (sample)';
   tk.buildExampleTime(p, today); const firstEmp = p.employees.find(e => e.status === 'active'); if (firstEmp) db.prepare("UPDATE users SET emp_id=? WHERE username='employee'").run(firstEmp.id);
   commit(s, p, { user: { id: ids.admin, name: 'Administrator', role: 'admin' }, action: 'setup', detail: 'Sample environment created' });
 }
-server.listen(PORT, HOST, () => console.log('TCN Accounting System running on http://localhost:' + PORT + '  (data in ' + DATA_DIR + ')'));
+server.listen(PORT, HOST, () => console.log((OFFLINE_MODE ? 'OFFLINE COPY of the TCN Accounting System' : 'TCN Accounting System') + ' running on http://localhost:' + PORT + '  (data in ' + DATA_DIR + ')'));

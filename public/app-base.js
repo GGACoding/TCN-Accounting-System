@@ -2,13 +2,13 @@
 const today = isoDate(new Date());
 const yearStart = today.slice(0, 4) + '-01-01';
 let S = null, PAYR = null, ME = null, REV = 0;
-const RANK = { viewer: 0, sales: 0, staff: 1, admin: 2 };
-const ROLE_LABEL = { viewer: 'Viewer', sales: 'Sales', staff: 'Staff', admin: 'Admin' };
-const isSales = () => !!ME && ME.role === 'sales';
+const RANK = { viewer: 0, staff: 1, viewonly: 0, management: 0, hr: 0, sales: 1, accounting: 1, admin: 2 };
+const ROLE_LABEL = { viewonly: 'View-only', management: 'Management', hr: 'HR', sales: 'Sales', accounting: 'Accounting', admin: 'Admin' };
+const isSales = () => false; // the Sales role is now a Teams-only login; the old Accounting-tile sales view is gone
 /* "Lite" logins use the cut-down books: Sales, or Teams-only (no Accounting). They work with quotations, job orders and projects. */
-const isLite = () => !!ME && (ME.role === 'sales' || (!!ME.teams && !ME.acct && ME.role !== 'admin') || (typeof ui !== 'undefined' && ui.area === 'teams'));
+const isLite = () => !!ME && ((!!ME.teams && !ME.acct && ME.role !== 'admin') || (typeof ui !== 'undefined' && ui.area === 'teams'));
 const canQuote = () => isLite() || can('staff');
-const canJob = () => (!!ME && ME.role !== 'sales' && isLite()) || can('staff');
+const canJob = () => (!!ME && isLite()) || can('accounting');
 function goSales(sub) { if (ui.area === 'teams') go(sub === 'jorders' ? 'jobs' : 'quotes'); else { go('sales'); ui.sub.sales = sub; } }
 const can = lvl => !!ME && RANK[ME.role] >= RANK[lvl];
 const canPayroll = () => !!ME && !!ME.payroll;
@@ -79,7 +79,7 @@ const ui = {
   sub: { sales: 'invoices', purchases: 'bills' }, conv: null, rcv: null, cf: null, drf: null, lcf: null, bank: { acct: '', date: today, balance: '', keys: {}, note: '' },
   pay: { sub: 'runs', runForm: null, viewRun: null, payForm: null, empForm: null, remFrom: yearStart, remTo: today },
   auth: { setupNeeded: false }, au: { business: '', name: '', username: '', password: '', example: false, setupCode: '' },
-  pw: { current: '', password: '' }, users: [], audit: [], uf: { name: '', username: '', role: 'staff', password: '', payroll: false, acct: true, hr: false, teams: false, empId: '' }, area: null, reset: null,
+  pw: { current: '', password: '' }, tf: null, tfo: { password: '', code: '' }, users: [], audit: [], uf: { name: '', username: '', role: 'accounting', password: '', hr: false, empId: '' }, area: null, reset: null,
 };
 
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }

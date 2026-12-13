@@ -815,6 +815,29 @@ function filingReminders(s, today, within) {
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.form.localeCompare(b.form));
 }
+/* ---- Cash-flow forecast: the next 13 weeks from what is already owed, due and set to repeat ---- */
+function cashForecast(s, today, weeks) {
+  weeks = weeks || 13;
+  const T = totalsByAccount(s), cash = cashAccountIds(s).reduce((n, id) => n + natBalance(s.accounts.find(a => a.id === id), T[id]), 0);
+  const end = addDays(today, weeks * 7), rows = Array.from({ length: weeks }, (_, i) => ({ from: addDays(today, i * 7), to: addDays(today, i * 7 + 6), in: 0, out: 0, repeatIn: 0, repeatOut: 0 }));
+  const slot = iso => { if (iso > end) return null; const d = iso < today ? 0 : Math.min(weeks - 1, Math.floor(daysBetween(today, iso) / 7)); return rows[d]; };
+  let overdueIn = 0, overdueOut = 0, laterIn = 0, laterOut = 0;
+  s.docs.filter(d => !d.void && (d.kind === 'invoice' || d.kind === 'bill')).forEach(d => {
+    const bal = docBalance(d); if (bal <= 0) return;
+    const due = d.due || d.date, r = slot(due), inn = d.kind === 'invoice';
+    if (due < today) { if (inn) overdueIn += bal; else overdueOut += bal; }
+    if (!r) { if (inn) laterIn += bal; else laterOut += bal; return; }
+    if (inn) r.in += bal; else r.out += bal;
+  });
+  (s.recurring || []).filter(r => r.active && r.kind !== 'journal').forEach(r => {
+    let n = r.next, guard = 0; const c = calcDoc(s, Object.assign({ kind: r.kind }, r.payload), 'nostock'), amt = c.total - (c.ewt || 0);
+    while (n <= end && (!r.end || n <= r.end) && guard++ < 200) { const due = addDays(n, r.dueDays || 0), w = slot(due); if (w && due >= today) { if (r.kind === 'invoice') w.repeatIn += amt; else w.repeatOut += amt; } n = nextOccurrence(n, r.every, r.anchor); }
+  });
+  let bal = cash; const out = rows.map(w => { const inn = w.in + w.repeatIn, outt = w.out + w.repeatOut; bal += inn - outt; return Object.assign(w, { net: inn - outt, balance: bal }); });
+  out[0].overdueIn = overdueIn; out[0].overdueOut = overdueOut;
+  const low = out.reduce((m, w) => (w.balance < m.balance ? w : m), out[0]);
+  return { cash, weeks: out, overdueIn, overdueOut, laterIn, laterOut, lowest: low, goesNegative: out.find(w => w.balance < 0) || null, totalIn: out.reduce((n, w) => n + w.in + w.repeatIn, 0), totalOut: out.reduce((n, w) => n + w.out + w.repeatOut, 0) };
+}
 function dashboard(s, today) {
   const T = totalsByAccount(s); const cash = cashAccountIds(s).reduce((n, id) => n + natBalance(s.accounts.find(a => a.id === id), T[id]), 0);
   const arAge = aging(s, 'invoice', today), apAge = aging(s, 'bill', today);
@@ -1510,6 +1533,92 @@ function zipFiles(files) {
   const all = parts.concat(central, [new Uint8Array(end.buffer)]), out = new Uint8Array(all.reduce((n, b) => n + b.length, 0)); let p = 0; all.forEach(b => { out.set(b, p); p += b.length; });
   return out;
 }
+/* ---- Native Excel (.xlsx) writer, no dependencies ----
+   sheets: [{ name, rows: [[cell, ...], ...], widths?: [chars], freeze?: rowCount }]
+   cell: null | string | number | { v, s } where s is one of: b title head headr money moneyb int date note
+   Every part of an .xlsx is plain XML, so the existing stored-ZIP writer produces a valid workbook. */
+const XLSX_STYLES = { b: 1, title: 2, money: 3, moneyb: 4, head: 5, headr: 6, date: 7, int: 8, note: 9 };
+function xlsxBuild(sheets, props) {
+  props = props || {};
+  const esc = s => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const col = i => { let s = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; };
+  const used = new Set(), names = sheets.map((sh, i) => {
+    let n = String(sh.name || 'Sheet' + (i + 1)).replace(/[\[\]:*?\/\\]/g, ' ').replace(/^'+|'+$/g, '').trim().slice(0, 31) || 'Sheet' + (i + 1), base = n, k = 2;
+    while (used.has(n.toLowerCase())) { const suf = ' ' + k++; n = base.slice(0, 31 - suf.length) + suf; }
+    used.add(n.toLowerCase()); return n;
+  });
+  const serial = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso); return m ? Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 864e5) : null; };
+  const sheetXml = sh => {
+    const rows = sh.rows || [], widths = sh.widths || [];
+    const body = rows.map((r, ri) => {
+      const cells = (r || []).map((cell, ci) => {
+        if (cell === null || cell === undefined || cell === '') return '';
+        const o = typeof cell === 'object' ? cell : { v: cell }, ref = col(ci) + (ri + 1), st = o.s && XLSX_STYLES[o.s] ? ' s="' + XLSX_STYLES[o.s] + '"' : '';
+        if (o.s === 'date' && serial(o.v) !== null) return '<c r="' + ref + '"' + st + '><v>' + serial(o.v) + '</v></c>';
+        if (typeof o.v === 'number' && isFinite(o.v)) return '<c r="' + ref + '"' + st + '><v>' + o.v + '</v></c>';
+        const t = String(o.v); return '<c r="' + ref + '"' + st + ' t="inlineStr"><is><t xml:space="preserve">' + esc(t) + '</t></is></c>';
+      }).join('');
+      return cells ? '<row r="' + (ri + 1) + '">' + cells + '</row>' : '';
+    }).join('');
+    const cols = widths.length ? '<cols>' + widths.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + Math.max(6, Math.min(60, w)) + '" customWidth="1"/>').join('') + '</cols>' : '';
+    const pane = sh.freeze ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="' + sh.freeze + '" topLeftCell="A' + (sh.freeze + 1) + '" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' : '<sheetViews><sheetView workbookViewId="0"/></sheetViews>';
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' + pane + '<sheetFormatPr defaultRowHeight="15"/>' + cols + '<sheetData>' + body + '</sheetData><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToHeight="0"/></worksheet>';
+  };
+  const styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd"/></numFmts>'
+    + '<fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font><font><i/><sz val="10"/><color rgb="FF666666"/><name val="Calibri"/></font></fonts>'
+    + '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE8EEF4"/><bgColor indexed="64"/></patternFill></fill></fills>'
+    + '<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/><bottom style="thin"><color rgb="FF8899AA"/></bottom><diagonal/></border><border><left/><right/><top style="thin"><color rgb="FF8899AA"/></top><bottom/><diagonal/></border></borders>'
+    + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+    + '<cellXfs count="10"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    + '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+    + '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+    + '<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    + '<xf numFmtId="4" fontId="1" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"/>'
+    + '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="center" wrapText="1"/></xf>'
+    + '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1"/></xf>'
+    + '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="left"/></xf>'
+    + '<xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    + '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+    + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  const files = [
+    { name: '[Content_Types].xml', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' + sheets.map((s, i) => '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('') + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>' },
+    { name: '_rels/.rels', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>' },
+    { name: 'docProps/core.xml', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>' + esc(props.title || '') + '</dc:title><dc:creator>' + esc(props.creator || '') + '</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">' + now + '</dcterms:created></cp:coreProperties>' },
+    { name: 'xl/workbook.xml', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' + names.map((n, i) => '<sheet name="' + esc(n) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>').join('') + '</sheets></workbook>' },
+    { name: 'xl/_rels/workbook.xml.rels', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map((s, i) => '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>').join('') + '<Relationship Id="rId' + (sheets.length + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>' },
+    { name: 'xl/styles.xml', text: styles }
+  ].concat(sheets.map((s, i) => ({ name: 'xl/worksheets/sheet' + (i + 1) + '.xml', text: sheetXml(s) })));
+  return zipFiles(files);
+}
+/* Turn a report's formatted text ("1,234.50", "(1,234.50)", "12") into a real number, or null when it is not one. */
+function xlsxNumber(str) {
+  const t = String(str).trim(); if (!/^\(?-?[\d,]+(\.\d+)?\)?$/.test(t) || !/\d/.test(t)) return null;
+  const neg = t.startsWith('(') || t.startsWith('-'), v = parseFloat(t.replace(/[(),-]/g, '')); if (!isFinite(v)) return null;
+  return { n: neg ? -v : v, dec: /\.\d/.test(t) };
+}
+/* Report tables ({title, head, align, rows:[{k, c}]}) to sheet rows with real numbers, bold totals and a shaded header. */
+function xlsxTableRows(R, extraNote) {
+  const out = [[{ v: R.title, s: 'title' }]]; if (extraNote) out.push([{ v: extraNote, s: 'note' }]);
+  (R.tables || []).forEach(t => {
+    out.push([]); if (t.title) out.push([{ v: t.title, s: 'b' }]);
+    out.push(t.head.map((h, i) => ({ v: h, s: t.align && t.align[i] === 'r' ? 'headr' : 'head' })));
+    t.rows.forEach(r => {
+      if (r.k === 'sec') { out.push([{ v: r.c[0], s: 'b' }]); return; }
+      const strong = r.k === 'grand' || r.k === 'sub';
+      out.push(r.c.map((c, i) => {
+        const right = t.align && t.align[i] === 'r', nv = right ? xlsxNumber(c) : null;
+        if (nv) return { v: nv.n, s: strong ? 'moneyb' : nv.dec ? 'money' : 'int' };
+        return strong ? { v: String(c), s: 'b' } : String(c);
+      }));
+    });
+  });
+  return out;
+}
+function xlsxWidths(rows) {
+  const w = []; rows.forEach((r, ri) => { if (ri < 1) return; (r || []).forEach((c, i) => { const v = c && typeof c === 'object' ? c.v : c, len = typeof v === 'number' ? 14 : String(v == null ? '' : v).length; if (r.length > 1 || i > 0) w[i] = Math.max(w[i] || 8, Math.min(48, len + 2)); }); });
+  return w;
+}
 function importDate(v) {
   v = String(v || '').trim(); let m;
   if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(v))) v = m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
@@ -1581,6 +1690,6 @@ function importRows(s, kind, table) {
   return res;
 }
 
-if (typeof module !== 'undefined') module.exports = { PETTY_CATS, pettyFund, replenishPetty, submitPetty, cancelPetty, decidePetty, ATC_CODES, TASK_STATUS, TASK_PRIORITY, saveTask, setTaskStatus, deleteTask, projectTasks, partyJournal, zipFiles, importMoney, importDate, followUpOrder, TYPES, TYPE_LABEL, NORMAL, EWT_PRESETS, DEFAULT_CODES, rnd, q3, toCents, isoDate, addDays, validDate, daysBetween, newState, acctByCode, acctById, acctLabel, dAcct, controlIds, expenseGroup, validateLines, manualEntryCheck, postEntry, reverseEntry, addAccount, ensureParty, saveParty, stockOf, issueCost, saveItem, adjustStock, calcDoc, docBalance, docStatus, createDoc, recordPayment, receiveDeposit, voidDoc, openBalance, totalsByAccount, natBalance, trialBalance, incomeStatement, balanceSheet, ledgerFor, vatSummary, withholdingSchedules, aging, stockValuation, stockCard, projectProfit, projectNames, integrity, buildExample, DEFAULT_PREFIXES, prefixOf, setLockDate, setNumbering, lowStock, setBudget, budgetReport, projectStatement, cashAccountIds, cashFlow, priorRange, incomeCompare, monthRanges, monthlyTax, slsp, certs2307, isSale, nextNo, createCredit, saveOrder, setOrderStatus, checkCc, ccName, saveCostCenter, costCenterReport, PROJECT_STATUS, saveProject, projectList, projectDetail, dashboard, filingReminders, convertOrder, progressBill, whList, whName, resolveWh, whStock, whBreakdown, parseTracking, cleanTracking, trackedStock, trackHistory, saveWarehouse, transferStock, DEFAULT_WH, deliveredQty, createDelivery, landedCost, clearedKeys, bankLines, reconBalance, saveRecon, deleteRecon, IMPORT_KINDS, importRows, partyHistory, itemHistory, cleanPhone, cleanEmail, CURRENCIES, fxAccts, saveAccrual, reverseAccrual, settleAccrual, cancelAccrual, accrualsDueForReversal, accrualReminders };
+if (typeof module !== 'undefined') module.exports = { xlsxBuild, xlsxNumber, xlsxTableRows, xlsxWidths, zipFiles, cashForecast, PETTY_CATS, pettyFund, replenishPetty, submitPetty, cancelPetty, decidePetty, ATC_CODES, TASK_STATUS, TASK_PRIORITY, saveTask, setTaskStatus, deleteTask, projectTasks, partyJournal, zipFiles, importMoney, importDate, followUpOrder, TYPES, TYPE_LABEL, NORMAL, EWT_PRESETS, DEFAULT_CODES, rnd, q3, toCents, isoDate, addDays, validDate, daysBetween, newState, acctByCode, acctById, acctLabel, dAcct, controlIds, expenseGroup, validateLines, manualEntryCheck, postEntry, reverseEntry, addAccount, ensureParty, saveParty, stockOf, issueCost, saveItem, adjustStock, calcDoc, docBalance, docStatus, createDoc, recordPayment, receiveDeposit, voidDoc, openBalance, totalsByAccount, natBalance, trialBalance, incomeStatement, balanceSheet, ledgerFor, vatSummary, withholdingSchedules, aging, stockValuation, stockCard, projectProfit, projectNames, integrity, buildExample, DEFAULT_PREFIXES, prefixOf, setLockDate, setNumbering, lowStock, setBudget, budgetReport, projectStatement, cashAccountIds, cashFlow, priorRange, incomeCompare, monthRanges, monthlyTax, slsp, certs2307, isSale, nextNo, createCredit, saveOrder, setOrderStatus, checkCc, ccName, saveCostCenter, costCenterReport, PROJECT_STATUS, saveProject, projectList, projectDetail, dashboard, filingReminders, convertOrder, progressBill, whList, whName, resolveWh, whStock, whBreakdown, parseTracking, cleanTracking, trackedStock, trackHistory, saveWarehouse, transferStock, DEFAULT_WH, deliveredQty, createDelivery, landedCost, clearedKeys, bankLines, reconBalance, saveRecon, deleteRecon, IMPORT_KINDS, importRows, partyHistory, itemHistory, cleanPhone, cleanEmail, CURRENCIES, fxAccts, saveAccrual, reverseAccrual, settleAccrual, cancelAccrual, accrualsDueForReversal, accrualReminders };
 if (typeof module !== 'undefined') Object.assign(module.exports, { statementOfAccount, RECUR_EVERY, nextOccurrence, saveRecurring, deleteRecurring, recurringDue, runRecurring, reclassify });
 if (typeof module !== 'undefined') Object.assign(module.exports, { ASSET_LIFE, ymOf, ymIdx, ymAdd, monthEnd, ymLabel, assetMonthAmount, assetAccum, saveAsset, deleteAsset, pendingDepreciation, runDepreciation, undoDepreciation, disposeAsset, assetRegister, depreciationSchedule });

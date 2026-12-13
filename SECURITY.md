@@ -63,3 +63,6 @@ A login with HR but not Accounting access never receives the books: the server s
 
 ## Photos and location
 Employee photos and time in/out selfies are small JPEGs kept in their own table, not in the records. They are served only to people with HR access and, for their own photos, to the employee, through `/api/pic/<id>` (ids are validated; other ids return 404). Locations are saved only with the time record. The browser asks each person for camera and location permission; the server sets `Permissions-Policy` to allow them for this site only. Deleting a time record or removing an employee photo deletes the picture.
+
+## Two-step sign-in (v3.9)
+Optional per login. Time-based one-time codes (RFC 6238, SHA-1, 6 digits, 30 seconds, one step of clock drift allowed). Each code can be used once. Secrets are stored in their own table (`user_2fa`) and are not part of the JSON backup or the offline copy, so a restore does not switch anyone's two-step off and an Admin reset is the only recovery.

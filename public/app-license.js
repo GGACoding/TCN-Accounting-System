@@ -10,7 +10,7 @@ const LICENSE = {
   version: '3.3',
   covers: 'Accounting, HR and payroll, Teams, Messages',
 };
-const canLicense = () => !!ME && (ME.role === 'admin' || (ME.role === 'viewer' && !!ME.acct));
+const canLicense = () => !!ME && (ME.role === 'admin' || (ME.role === 'management' && !!ME.acct));
 const gateOn = () => areasOf().length > 1 || canLicense();
 const NAV_LICENSE = [['', [['license', 'License', 'shield']]]];
 const LIC = { ang: 0, drag: null };

@@ -56,7 +56,7 @@ function viewAssets() {
   const lastPosted = S.assets.flatMap(a => (a.posted || []).filter(p => p.entryId).map(p => p.ym)).sort().pop();
   const diffs = R.recon.filter(x => x.register !== x.ledger), accDiff = R.accumRegister !== R.accumLedger;
   return `<div class="pagehead"><div><h1>Fixed assets</h1><p class="help">Equipment, vehicles and furniture. Depreciation posts every month end.</p></div>
-    <div class="row">${can('staff') ? '<button class="btn" data-act="newAsset">Add asset</button>' : ''}<button class="btn ghost" data-act="assetCsv">Download CSV</button></div></div>
+    <div class="row">${can('staff') ? '<button class="btn" data-act="newAsset">Add asset</button>' : ''}<button class="btn ghost" data-act="assetXlsx">Download Excel</button><button class="btn ghost" data-act="assetCsv">Download CSV</button></div></div>
   ${pend.length ? `<div class="banner"><p><b>Depreciation is ready to post</b> for ${pend.length} ${pend.length === 1 ? 'month' : 'months'}, through ${ymLabel(pend[pend.length - 1].ym)}: ${money(pendTotal)}.</p>${can('admin') ? `<button class="btn sm" data-act="runDep" data-ym="${pend[pend.length - 1].ym}">Post depreciation</button>` : '<span class="muted small">An administrator posts it.</span>'}</div>` : ''}
   ${ui.af ? assetForm() : ''}${ui.afd ? disposeForm() : ''}
   <section class="kpis" aria-label="Asset totals">
@@ -86,6 +86,10 @@ const ASSET_ACTIONS = {
   assetView: b => { ui.assetView = b.dataset.k; render(); },
   runDep: async b => { await op('runDepreciation', { through: b.dataset.ym, today }, 'Depreciation posted'); },
   undoDep: async b => { await op('undoDepreciation', { ym: b.dataset.ym }, 'Depreciation undone'); },
+  assetXlsx: () => {
+    const R = assetRegister(S, today), rows = R.rows.map(r => { const a = r.asset; return [a.tag, a.name, acctLabel(acctById(S, a.acct)), a.date, a.life, inputVal(a.salvage), inputVal(a.cost), inputVal(a.status === 'disposed' ? a.disposed.accum : r.accum), inputVal(a.status === 'disposed' ? 0 : r.nbv), a.status]; });
+    saveSheet({ file: 'tcn-fixed-assets-' + today + '.xlsx', name: 'Fixed assets', title: 'Fixed asset register as of ' + fmtDate(today), head: ['Tag', 'Asset', 'Account', 'In use since', 'Life (months)', 'Residual', 'Cost', 'Accumulated depreciation', 'Book value', 'Status'], rows, date: [3], int: [4], money: [5, 6, 7, 8] });
+  },
   assetCsv: () => {
     const R = assetRegister(S, today), out = [['Tag', 'Asset', 'Account', 'In use since', 'Life (months)', 'Residual', 'Cost', 'Accumulated depreciation', 'Book value', 'Status']];
     R.rows.forEach(r => { const a = r.asset; out.push([a.tag, a.name, acctLabel(acctById(S, a.acct)), a.date, a.life, inputVal(a.salvage), inputVal(a.cost), inputVal(a.status === 'disposed' ? a.disposed.accum : r.accum), inputVal(a.status === 'disposed' ? 0 : r.nbv), a.status]); });

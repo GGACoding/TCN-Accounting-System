@@ -9,7 +9,7 @@ function defaultRunForm(type) {
   if (monthly || day < 16) { if (!monthly) half = 2; m -= 1; if (m < 1) { m = 12; y -= 1; } } else half = 1;
   const f = { type, month: y + '-' + pad2(m), half, year: String(d.getFullYear()), payDate: '', project: '', cc: '', inputs: {}, label: '' };
   f.payDate = runPeriod(f).to; if (type === '13th') f.payDate = f.year + '-12-15';
-  PAYR.employees.filter(e => e.status === 'active').forEach(e => { f.inputs[e.id] = { include: true, daysWorked: e.rateType === 'daily' ? (monthly ? '26' : '13') : '', daysAbsent: '', lateMin: '', otHours: '', regHolWorked: '', regHolUnworked: '', specHolWorked: '', holidayPay: '', otherTaxable: '', sssLoan: '', hdmfLoan: '', advance: '', otherDed: '', amount: '' }; });
+  PAYR.employees.filter(e => e.status === 'active').forEach(e => { f.inputs[e.id] = { include: true, daysWorked: e.rateType === 'daily' ? (monthly ? '26' : '13') : '', daysAbsent: '', lateMin: '', otHours: '', ndHours: '', regHolWorked: '', regHolUnworked: '', specHolWorked: '', holidayPay: '', otherTaxable: '', sssLoan: '', hdmfLoan: '', advance: '', otherDed: '', amount: '' }; });
   return f;
 }
 function runPeriod(f) {
@@ -20,7 +20,7 @@ function runPeriod(f) {
 }
 function slipInput(i) {
   const c = x => toCents(x), n = x => Number(x) || 0;
-  return { daysWorked: n(i.daysWorked), daysAbsent: n(i.daysAbsent), lateMin: n(i.lateMin), otHours: n(i.otHours), holidayPay: c(i.holidayPay), regHolWorked: n(i.regHolWorked), regHolUnworked: n(i.regHolUnworked), specHolWorked: n(i.specHolWorked), otherTaxable: c(i.otherTaxable),
+  return { daysWorked: n(i.daysWorked), daysAbsent: n(i.daysAbsent), lateMin: n(i.lateMin), otHours: n(i.otHours), ndHours: n(i.ndHours), holidayPay: c(i.holidayPay), regHolWorked: n(i.regHolWorked), regHolUnworked: n(i.regHolUnworked), specHolWorked: n(i.specHolWorked), otherTaxable: c(i.otherTaxable),
     loans: [{ kind: 'sss', amount: c(i.sssLoan) }, { kind: 'hdmf', amount: c(i.hdmfLoan) }, { kind: 'advance', amount: c(i.advance) }, { kind: 'other', amount: c(i.otherDed) }].filter(l => l.amount) };
 }
 function runSlipPreview(e, f) {
@@ -52,7 +52,7 @@ function loanNote(e, f) {
   return `<div class="small"><span class="muted">${skip ? 'Automatic loan deductions are off for this run.' : due.length ? 'Automatic deductions: ' + due.map(l => esc(l.label) + ' ' + num(l.amount)).join(', ') + '.' : 'No loan deduction is due on this pay date.'}</span> <label class="chk" for="ri-${e.id}-na"><input id="ri-${e.id}-na" type="checkbox" ${skip ? 'checked' : ''} data-bind="pay.runForm.inputs.${e.id}.noAuto" data-update="run">Skip them this run</label></div>`;
 }
 function runForm() {
-  const f = ui.pay.runForm, st = PAYR.settings, p = runPeriod(f), emps = PAYR.employees.filter(e => e.status === 'active');
+  const f = ui.pay.runForm, st = PAYR.settings, nd = ndCfg(PAYR), p = runPeriod(f), emps = PAYR.employees.filter(e => e.status === 'active');
   const field = (e, key, label, ph) => `<label class="f" for="ri-${e.id}-${key}">${label}<input class="mono" id="ri-${e.id}-${key}" inputmode="decimal" placeholder="${ph || '0'}" value="${esc(f.inputs[e.id][key])}" data-bind="pay.runForm.inputs.${e.id}.${key}" data-update="run"></label>`;
   return `<form class="panel stack" data-form="run" novalidate><h2>New ${f.type === '13th' ? '13th month pay' : 'payroll'} run</h2>
     <div class="row"><div class="seg" role="group" aria-label="Run type"><button type="button" data-act="runType" data-k="regular" aria-pressed="${f.type === 'regular'}">Regular pay</button><button type="button" data-act="runType" data-k="13th" aria-pressed="${f.type === '13th'}">13th month pay</button></div></div>
@@ -68,7 +68,7 @@ function runForm() {
     <div class="stack">${emps.map(e => `<div class="slip">
       <div class="slip-h"><label class="chk" for="ri-${e.id}-inc"><input id="ri-${e.id}-inc" type="checkbox" ${f.inputs[e.id].include ? 'checked' : ''} data-bind="pay.runForm.inputs.${e.id}.include" data-update="run"><b>${esc(e.name)}</b></label><span class="muted small">${esc(e.position)} · ${e.rateType === 'daily' ? num(e.daily) + ' a day' : num(e.monthly) + ' a month'}</span></div>
       ${f.type === '13th' ? `<div class="slip-g">${field(e, 'amount', '13th month amount (optional override)', 'Automatic')}</div>`
-        : `<div class="slip-g">${e.rateType === 'daily' ? field(e, 'daysWorked', 'Days worked') : field(e, 'daysAbsent', 'Days absent')}${field(e, 'lateMin', 'Late (minutes)')}${field(e, 'otHours', 'Overtime (hours)')}${field(e, 'regHolWorked', 'Regular holiday worked (days)')}${field(e, 'specHolWorked', 'Special day worked (days)')}${e.rateType === 'daily' ? field(e, 'regHolUnworked', 'Regular holiday not worked (days)') : ''}${field(e, 'holidayPay', 'Other holiday / rest-day premium', '0.00')}${field(e, 'otherTaxable', 'Other taxable pay', '0.00')}${field(e, 'sssLoan', 'SSS loan', '0.00')}${field(e, 'hdmfLoan', 'Pag-IBIG loan', '0.00')}${field(e, 'advance', 'Cash advance', '0.00')}${field(e, 'otherDed', 'Other deduction', '0.00')}</div>`}
+        : `<div class="slip-g">${e.rateType === 'daily' ? field(e, 'daysWorked', 'Days worked') : field(e, 'daysAbsent', 'Days absent')}${field(e, 'lateMin', 'Late (minutes)')}${field(e, 'otHours', 'Overtime (hours)')}${nd.on ? field(e, 'ndHours', 'Night hours (10pm to 6am)') : ''}${field(e, 'regHolWorked', 'Regular holiday worked (days)')}${field(e, 'specHolWorked', 'Special day worked (days)')}${e.rateType === 'daily' ? field(e, 'regHolUnworked', 'Regular holiday not worked (days)') : ''}${field(e, 'holidayPay', 'Other holiday / rest-day premium', '0.00')}${field(e, 'otherTaxable', 'Other taxable pay', '0.00')}${field(e, 'sssLoan', 'SSS loan', '0.00')}${field(e, 'hdmfLoan', 'Pag-IBIG loan', '0.00')}${field(e, 'advance', 'Cash advance', '0.00')}${field(e, 'otherDed', 'Other deduction', '0.00')}</div>`}
       ${f.type === '13th' ? '' : leaveNote(e, f)}
       ${f.type === '13th' ? '' : loanNote(e, f)}
       <div class="slip-sum" id="rs-${e.id}">${slipSummaryHTML(e, f)}</div></div>`).join('') || '<div class="empty">Add employees first.</div>'}</div>
@@ -110,7 +110,7 @@ function payslipHTML(r, x) {
   return `<div class="payslip"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h2>${esc(S.settings.name)}</h2><div>${esc(S.settings.address || '')}${S.settings.tin ? '<br>TIN ' + esc(S.settings.tin) : ''}</div></div><div style="text-align:right"><h2>Payslip</h2><div>${esc(r.label)}</div><div>${fmtDate(r.from)} to ${fmtDate(r.to)}</div><div>Pay date ${fmtDate(r.payDate)}</div></div></div>
     <p><b>${esc(x.name)}</b> · ${esc(x.no || '')} · ${esc(x.position || '')}${x.tin ? ' · TIN ' + esc(x.tin) : ''}</p>
     <table><thead><tr><th>Earnings</th><th class="r">Amount</th></tr></thead><tbody>
-    ${is13 ? row('13th month pay', x.amount) : row('Basic pay', x.basic) + row('Less: absences', -x.absence) + row('Less: late and undertime', -x.late) + row('Overtime', x.ot) + row('Holiday and rest-day pay', x.holiday) + row('Allowances', x.allowance) + row('De minimis benefits', x.deminimis) + row('Other taxable pay', x.otherTaxable) + row('Other non-taxable pay', x.otherNon)}
+    ${is13 ? row('13th month pay', x.amount) : row('Basic pay', x.basic) + row('Less: absences', -x.absence) + row('Less: late and undertime', -x.late) + row('Overtime', x.ot) + row('Night differential', x.nd || 0) + row('Holiday and rest-day pay', x.holiday) + row('Allowances', x.allowance) + row('De minimis benefits', x.deminimis) + row('Other taxable pay', x.otherTaxable) + row('Other non-taxable pay', x.otherNon)}
     <tr class="sub"><td>Gross pay</td><td class="num">${num(x.gross)}</td></tr></tbody></table>
     ${is13 ? '' : `<table style="margin-top:10px"><thead><tr><th>Deductions</th><th class="r">Amount</th></tr></thead><tbody>${row('SSS', x.sssEE) + row('PhilHealth', x.phicEE) + row('Pag-IBIG', x.hdmfEE) + row('Withholding tax', x.wht) + row('SSS loan', x.loanSss) + row('Pag-IBIG loan', x.loanHdmf) + row('Cash advance', x.advance) + row('Other deductions', x.otherDed)}<tr class="sub"><td>Total deductions</td><td class="num">${num(x.deductions)}</td></tr></tbody></table>`}
     <table style="margin-top:10px"><tbody><tr class="grand"><td>Net pay</td><td class="num">${num(x.net)}</td></tr></tbody></table>
@@ -196,28 +196,32 @@ function viewPayroll() {
 
 /* ---- Team ---- */
 function viewTeam() {
-  const roles = [['viewer', 'Viewer'], ['sales', 'Sales (quotations and projects only)'], ['staff', 'Staff'], ['admin', 'Admin']];
+  const roles = [['accounting', 'Accounting'], ['admin', 'Admin'], ['hr', 'HR'], ['management', 'Management'], ['sales', 'Sales'], ['viewonly', 'View-only']];
+  const MODLAB = { acct: Object.fromEntries(TABS_ALL.map(t => [t[0], t[1]])), teams: Object.fromEntries(NAV_TEAMS.flatMap(g => g[1]).map(t => [t[0], t[1]])), mgmt: { mgmt: 'Overview', mgact: 'Client activity' } };
+  const MODTILE = { acct: 'Accounting', teams: 'Teams', mgmt: 'Management' };
+  const modPicker = (u, tile) => {
+    const all = tile === 'acct' ? ACCT_MODULES : Object.keys(MODLAB[tile]), lim = u.mods && Array.isArray(u.mods[tile]), on = lim ? u.mods[tile] : all, nm = esc(u.name) + ' ' + MODTILE[tile];
+    return `<div class="mg-mods"><label class="f"><span class="small">${MODTILE[tile]} modules</span><select aria-label="${nm} modules" data-change="userModMode" data-id="${u.id}" data-tile="${tile}"><option value="all" ${lim ? '' : 'selected'}>All modules</option><option value="some" ${lim ? 'selected' : ''}>Only the ones I choose</option></select></label>
+      ${lim ? `<div class="mg-modgrid" role="group" aria-label="${nm}">${all.map(m => `<label class="chk small"><input type="checkbox" aria-label="${esc(MODLAB[tile][m] || m)} for ${esc(u.name)}" ${on.includes(m) ? 'checked' : ''} data-change="userMod" data-id="${u.id}" data-tile="${tile}" data-m="${m}"> ${esc(MODLAB[tile][m] || m)}</label>`).join('')}</div>${tile === 'mgmt' && u.mods.acct ? '<p class="small muted" style="margin:0">The overview needs every Accounting module.</p>' : ''}` : ''}</div>`;
+  };
   return `<div class="pagehead"><div><h1>Team</h1><p class="help">Each person has their own login. Entries show who posted them.</p></div></div>
     <section class="panel stack"><h2>People</h2><div class="tblbox"><table style="min-width:560px"><thead><tr><th>Name</th><th>Role</th><th>Access</th><th></th></tr></thead><tbody>
       ${ui.users.map(u => `<tr><td class="acct"><b>${esc(u.name)}</b>${u.id === ME.id ? ' <span class="chip acc">You</span>' : ''}${u.active ? '' : ' <span class="chip">Inactive</span>'}<div class="muted small">${esc(u.username)}</div></td>
         <td><select aria-label="Role for ${esc(u.name)}" data-change="userRole" data-id="${u.id}" ${u.id === ME.id ? 'disabled' : ''}>${roles.map(r => `<option value="${r[0]}" ${u.role === r[0] ? 'selected' : ''}>${r[1]}</option>`).join('')}</select></td>
-        <td>${u.role === 'admin' ? '<span class="muted small">Everything</span>' : `<div class="stack" style="gap:4px"><label class="chk"><input type="checkbox" aria-label="Accounting access for ${esc(u.name)}" ${u.acctFlag ? 'checked' : ''} data-change="userAcct" data-id="${u.id}"> Accounting</label>
-          <label class="chk"><input type="checkbox" aria-label="Teams access for ${esc(u.name)}" ${u.teamsFlag || u.acctFlag ? 'checked' : ''} ${u.acctFlag ? 'disabled' : ''} data-change="userTeams" data-id="${u.id}"> Teams (tracker, projects, quotations, job orders)</label>
+        <td>${u.role === 'admin' ? '<span class="muted small">Everything</span>' : `<div class="stack" style="gap:4px"><label class="chk"><input type="checkbox" aria-label="Accounting access for ${esc(u.name)}" ${u.acctFlag ? 'checked' : ''} data-change="userAcct" data-id="${u.id}"> Accounting</label>${u.acctFlag ? modPicker(u, 'acct') : ''}
+          <label class="chk"><input type="checkbox" aria-label="Teams access for ${esc(u.name)}" ${u.teamsFlag || u.acctFlag ? 'checked' : ''} ${u.acctFlag ? 'disabled' : ''} data-change="userTeams" data-id="${u.id}"> Teams (tracker, projects, quotations, job orders)</label>${(u.teamsFlag || u.acctFlag) ? modPicker(u, 'teams') : ''}
           <label class="chk"><input type="checkbox" aria-label="HR access for ${esc(u.name)}" ${u.hrFlag || u.payrollFlag ? 'checked' : ''} ${u.payrollFlag ? 'disabled' : ''} data-change="userHr" data-id="${u.id}"> HR (own time)</label>
           <label class="chk"><input type="checkbox" aria-label="HR manager access for ${esc(u.name)}" ${u.payrollFlag ? 'checked' : ''} data-change="userPayroll" data-id="${u.id}"> HR manager (payroll, all time records)</label></div>`}
-          ${`<label class="f" style="margin-top:6px">Employee record<select aria-label="Employee record for ${esc(u.name)}" data-change="userEmp" data-id="${u.id}"><option value="">Not linked</option>${(PAYR ? PAYR.employees : []).filter(e => e.status === 'active').map(e => `<option value="${e.id}" ${u.empId === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>`}</td>
-        <td><div class="row"><button class="btn ghost sm" data-act="askReset" data-id="${u.id}">Reset password</button>${u.id !== ME.id ? `<button class="btn ghost sm" data-act="toggleActive" data-id="${u.id}">${u.active ? 'Deactivate' : 'Reactivate'}</button>` : ''}</div>
+          ${`${u.role === 'management' && u.acctFlag ? '<div class="stack" style="gap:4px;margin-top:6px"><span class="label">Management tile</span>' + modPicker(u, 'mgmt') + '</div>' : ''}<label class="f" style="margin-top:6px">Employee record<select aria-label="Employee record for ${esc(u.name)}" data-change="userEmp" data-id="${u.id}"><option value="">Not linked</option>${(PAYR ? PAYR.employees : []).filter(e => e.status === 'active').map(e => `<option value="${e.id}" ${u.empId === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>`}</td>
+        <td><div class="row"><button class="btn ghost sm" data-act="askReset" data-id="${u.id}">Reset password</button>${u.twofa ? `<button class="btn ghost sm" data-act="reset2fa" data-id="${u.id}" title="Use when this person loses their phone">Turn off 2-step</button>` : ''}${u.id !== ME.id ? `<button class="btn ghost sm" data-act="toggleActive" data-id="${u.id}">${u.active ? 'Deactivate' : 'Reactivate'}</button>` : ''}</div>
           ${ui.reset && ui.reset.id === u.id ? `<form class="row" data-form="reset" style="margin-top:8px"><input id="rs-pw" type="text" autocomplete="off" aria-label="New password" placeholder="New password, 8+ characters" value="${esc(ui.reset.password)}" data-bind="reset.password" style="flex:1 1 180px"><button class="btn sm" type="submit">Set</button></form>` : ''}</td></tr>`).join('')}
-    </tbody></table></div><div class="help small muted row" style="gap:4px 14px"><span><b>Viewer</b> reads everything except payroll.</span><span><b>Staff</b> also posts invoices, bills, payments, stock and entries.</span><span><b>Admin</b> also reverses and voids, manages accounts, people and settings, and always has payroll.</span><span>People with only HR access never receive the books.</span><span><b>Teams</b> alone gives the project tracker and Messages, and no books. People with Accounting always have Teams.</span><span><b>Payroll access</b> lets a non-admin see salaries and run payroll.</span></div></section>
+    </tbody></table></div><div class="help small muted stack" style="gap:4px"><span>Choosing a role sets the person's tiles. You can then tick or untick tiles and narrow them to chosen modules below.</span><span><b>Accounting</b>: Accounting and Teams, can post. <b>Admin</b>: everything, including this page. <b>HR</b>: HR and payroll (salaries, time records, payroll). <b>Management</b>: Management and License tiles with read-only Accounting. <b>Sales</b>: the Teams tile only. <b>View-only</b>: read-only Accounting and Teams.</span><span>Everyone can also have <b>HR (own time)</b>: time in and out, payslips and leave, linked to an employee record.</span></div></section>
     <form class="panel stack" data-form="newuser" novalidate><h2>Add a person</h2><div class="grid2">
       <label class="f" for="nu-name">Full name<input id="nu-name" value="${esc(ui.uf.name)}" data-bind="uf.name" autocomplete="off"></label>
       <label class="f" for="nu-user">Username<input id="nu-user" value="${esc(ui.uf.username)}" data-bind="uf.username" autocomplete="off" autocapitalize="none" placeholder="maria or maria@example.com"></label>
       <label class="f" for="nu-role">Role<select id="nu-role" data-bind="uf.role">${roles.map(r => `<option value="${r[0]}" ${ui.uf.role === r[0] ? 'selected' : ''}>${r[1]}</option>`).join('')}</select></label>
       <label class="f" for="nu-pw">Temporary password<input id="nu-pw" type="text" value="${esc(ui.uf.password)}" data-bind="uf.password" autocomplete="off" placeholder="8+ characters"></label></div>
-      <div class="row" style="gap:6px 18px"><label class="chk" for="nu-acct"><input id="nu-acct" type="checkbox" ${ui.uf.acct ? 'checked' : ''} data-bind="uf.acct"> Can use Accounting</label>
-      <label class="chk" for="nu-teams"><input id="nu-teams" type="checkbox" ${ui.uf.teams ? 'checked' : ''} data-bind="uf.teams"> Can use Teams (tracker, projects, quotations and job orders)</label>
-      <label class="chk" for="nu-hr"><input id="nu-hr" type="checkbox" ${ui.uf.hr ? 'checked' : ''} data-bind="uf.hr"> Can use HR (time in and out, own time and leave)</label>
-      <label class="chk" for="nu-pay"><input id="nu-pay" type="checkbox" ${ui.uf.payroll ? 'checked' : ''} data-bind="uf.payroll"> HR manager: sees salaries, runs payroll, manages everyone's time</label></div>
+      <div class="row" style="gap:6px 18px">${['accounting', 'management', 'viewonly'].includes(ui.uf.role) ? `<label class="chk" for="nu-acct"><input id="nu-acct" type="checkbox" ${ui.uf.acct !== false ? 'checked' : ''} data-bind="uf.acct"> Give Accounting access (untick for employee-only time in and out)</label>` : ''}<label class="chk" for="nu-hr"><input id="nu-hr" type="checkbox" ${ui.uf.hr || ui.uf.role === 'hr' ? 'checked' : ''} ${ui.uf.role === 'hr' ? 'disabled' : ''} data-bind="uf.hr"> Also HR (own time): time in and out, payslips and leave</label></div>
       <label class="f" for="nu-emp">Employee record (so they can time in and out)<select id="nu-emp" data-bind="uf.empId"><option value="">Not linked</option>${(PAYR ? PAYR.employees : []).filter(e => e.status === 'active').map(e => `<option value="${e.id}" ${ui.uf.empId === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>
       ${ui.err ? `<div class="err" role="alert">${esc(ui.err)}</div>` : ''}
       <div class="row"><button class="btn" type="submit">Add person</button><span class="small muted">Give them the password yourself. They can change it under Setup.</span></div></form>
@@ -225,7 +229,7 @@ function viewTeam() {
       ${ui.audit.length ? `<div class="tblbox"><table style="min-width:520px"><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody>
       ${ui.audit.slice(0, 80).map(a => `<tr><td style="white-space:nowrap" class="small">${new Date(a.at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</td><td class="acct">${esc(a.user_name)}</td><td class="acct">${esc(ACTION_LABEL[a.action] || a.action)}${a.detail ? ' · ' + esc(a.detail) : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No activity yet.</div>'}</section>`;
 }
-const ACTION_LABEL = { postEntry: 'Posted entry', createDoc: 'Created', recordPayment: 'Recorded payment', receiveDeposit: 'Down payment', saveParty: 'Saved contact', saveItem: 'Saved item', adjustStock: 'Adjusted stock', reverseEntry: 'Reversed entry', voidDoc: 'Voided', addAccount: 'Added account', updateSettings: 'Changed settings', clearBooks: 'Erased books', loadExample: 'Loaded sample data', restore: 'Restored backup', login: 'Signed in', password: 'Changed password', addUser: 'Added person', editUser: 'Edited person', setup: 'Set up business', 'payroll.saveEmployee': 'Saved employee', 'payroll.saveSettings': 'Changed payroll settings', 'payroll.postRun': 'Posted payroll', 'payroll.payRun': 'Paid payroll', 'payroll.voidRun': 'Voided payroll' };
+const ACTION_LABEL = { offlineCheckout: 'Took the books offline', offlineCheckin: 'Checked in the offline copy', offlineCancel: 'Cancelled the offline session', offlineLoad: 'Loaded the offline copy', offlineReturn: 'Returned the offline copy', offlineReopen: 'Reopened the offline copy', postEntry: 'Posted entry', createDoc: 'Created', recordPayment: 'Recorded payment', receiveDeposit: 'Down payment', saveParty: 'Saved contact', saveItem: 'Saved item', adjustStock: 'Adjusted stock', reverseEntry: 'Reversed entry', voidDoc: 'Voided', addAccount: 'Added account', updateSettings: 'Changed settings', clearBooks: 'Erased books', loadExample: 'Loaded sample data', restore: 'Restored backup', login: 'Signed in', password: 'Changed password', addUser: 'Added person', editUser: 'Edited person', setup: 'Set up business', 'payroll.saveEmployee': 'Saved employee', 'payroll.saveSettings': 'Changed payroll settings', 'payroll.postRun': 'Posted payroll', 'payroll.payRun': 'Paid payroll', 'payroll.voidRun': 'Voided payroll' };
 
 /* ---- Setup ---- */
 function viewSetup() {
@@ -233,7 +237,7 @@ function viewSetup() {
   if (!ui.sf) { const s = S.settings; ui.sf = { name: s.name, tin: s.tin || '', address: s.address || '', currency: s.currency, vatRegistered: !!s.vatRegistered, vatRate: String(s.vatRate) }; }
   const f = ui.sf, cur = ['PHP', 'USD', 'EUR', 'GBP', 'SGD', 'AUD', 'CAD'];
   return `<div class="pagehead"><div><h1>Setup</h1><p>Business details, your password${adm ? ', backups and starting over' : ''}.</p></div></div>
-    ${adm ? goliveHTML() : ''}
+    ${adm ? goliveHTML() + offlineCard() : ''}
     ${adm ? ccPanel() : ''}
     <section class="panel stack"><h2>Business</h2>
       ${adm ? `<form class="stack" data-form="settings" novalidate><div class="grid2">
@@ -253,6 +257,7 @@ function viewSetup() {
         <label class="f" for="pw-new">New password (8+ characters)<input id="pw-new" type="password" autocomplete="new-password" value="${esc(ui.pw.password)}" data-bind="pw.password"></label>
         ${ui.err && ui.tab === 'setup' && !adm ? `<div class="err" role="alert">${esc(ui.err)}</div>` : ''}
         <div class="row"><button class="btn" type="submit">Change password</button></div></form></section>
+    <section class="panel stack"><h2>Two-step sign-in</h2>${twoStepPanel()}</section>
     ${adm ? `<section class="panel stack"><h2>Backup and restore</h2>
       <p class="help muted" style="margin:0">Data is backed up automatically every day. You can also download or restore a backup here. Keep backup files private: they contain salaries.</p>
       <div class="row"><a class="btn" href="/api/backup" download>Download backup</a>
@@ -282,4 +287,17 @@ function setupControls() {
     <form class="stack" data-form="numbering" novalidate><div class="tblbox"><table style="min-width:480px"><thead><tr><th>Document</th><th>Prefix</th><th>Next number</th></tr></thead><tbody>
     ${NUM_KINDS.map(([k, label]) => `<tr><td>${label}</td><td><input id="nf-p-${k}" aria-label="${label} prefix" style="width:90px" maxlength="8" value="${esc(ui.nf.prefixes[k])}" data-bind="nf.prefixes.${k}"></td><td><input id="nf-n-${k}" aria-label="${label} next number" class="mono" style="width:110px" inputmode="numeric" value="${esc(ui.nf.next[k])}" data-bind="nf.next.${k}"></td></tr>`).join('')}</tbody></table></div>
     ${err('numbering')}<div class="row"><button class="btn" type="submit">Save numbering</button></div></form></section>`;
+}
+
+/* Two-step sign-in: a 6-digit code from an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password) as well as the password. */
+function twoStepPanel() {
+  const err = ui.err && ui.tab === 'setup' ? `<div class="err" role="alert">${esc(ui.err)}</div>` : '';
+  if (ME.twofa) return `<p class="help muted" style="margin:0">On. Signing in needs your password and the 6-digit code from your authenticator app. If you lose your phone, an administrator can turn it off for you under Team.</p>
+    <form class="stack" data-form="tfoff" novalidate style="max-width:420px"><label class="f" for="tfo-pw">Password<input id="tfo-pw" type="password" autocomplete="current-password" value="${esc(ui.tfo.password)}" data-bind="tfo.password"></label>
+      <label class="f" for="tfo-code">Code from your app<input id="tfo-code" class="mono" inputmode="numeric" autocomplete="one-time-code" maxlength="7" value="${esc(ui.tfo.code)}" data-bind="tfo.code"></label>${err}
+      <div class="row"><button class="btn ghost" type="submit">Turn off two-step sign-in</button></div></form>`;
+  if (ui.tf) return `<ol class="help" style="margin:0;padding-left:1.2em"><li>In your authenticator app, add an account by entering a key, and type this key: <b class="mono" style="user-select:all">${esc(ui.tf.secret)}</b>. Account name: ${esc(ME.username)}.</li><li>Type the 6-digit code the app shows, below, to finish.</li></ol>
+    <form class="stack" data-form="tfon" novalidate style="max-width:420px"><label class="f" for="tf-code">6-digit code<input id="tf-code" class="mono" inputmode="numeric" autocomplete="one-time-code" maxlength="7" value="${esc(ui.tf.code)}" data-bind="tf.code"></label>${err}
+      <div class="row"><button class="btn" type="submit">Turn on</button><button class="btn ghost" type="button" data-act="tfCancel">Cancel</button></div></form>`;
+  return `<p class="help muted" style="margin:0">Off. Turn it on to protect your login with a code from your phone, so a stolen password alone is not enough. Recommended for administrators and anyone who can see salaries or the whole books.</p>${err}<div class="row"><button class="btn" data-act="tfStart">Set up two-step sign-in</button></div>`;
 }

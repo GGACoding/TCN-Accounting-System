@@ -155,7 +155,7 @@ function renderTable(t) {
 }
 function viewReports() {
   const R = repTables(), range = RANGE_REPORTS.includes(ui.rep.kind);
-  return `<div class="pagehead"><div><h1>Reports</h1><p class="help">${esc(R.title)}</p></div><div class="row"><button class="btn ghost" data-act="csv">Download CSV</button><button class="btn ghost" data-act="pack">Accountant pack (ZIP)</button></div></div>
+  return `<div class="pagehead"><div><h1>Reports</h1><p class="help">${esc(R.title)}</p></div><div class="row"><button class="btn" data-act="xlsx">Download Excel</button><button class="btn ghost" data-act="csv">Download CSV</button><button class="btn ghost" data-act="packx">Accountant pack (Excel)</button><button class="btn ghost" data-act="pack">Accountant pack (CSV files, ZIP)</button></div></div>
     <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
       <label class="f" for="r-kind">Report<select id="r-kind" data-bind="rep.kind" data-rerender="1">${REPORTS.map(([g, l]) => `<optgroup label="${g}">${l.map(([id, name]) => `<option value="${id}" ${ui.rep.kind === id ? 'selected' : ''}>${name}</option>`).join('')}</optgroup>`).join('')}</select></label>
       ${range ? `<label class="f" for="r-from">From<input id="r-from" type="date" value="${esc(ui.rep.from)}" data-bind="rep.from" data-rerender="1"></label>` : ''}
@@ -180,6 +180,37 @@ function accountantPack() {
   files.push({ name: String(++n).padStart(2, '0') + '-chart-of-accounts.csv', text: toCsv([['Code', 'Name', 'Type', 'Active']].concat(S.accounts.map(a => [a.code, a.name, a.type, a.active === false ? 'no' : 'yes']))) });
   files.unshift({ name: '00-read-me.txt', text: S.settings.name + '\r\nAccountant pack\r\nPeriod for range reports and the journal: ' + from + ' to ' + to + '\r\nAs-of reports (trial balance, balance sheet, aging, stock) are as of ' + to + '\r\nCreated ' + new Date().toISOString().slice(0, 10) + ' by ' + (ME && ME.name || '') + '\r\nAll files are CSV and open in Excel. Amounts are in ' + S.settings.currency + '. These are working figures to help prepare returns; your accountant confirms them.\r\n' });
   saveFile('accountant-pack-' + to + '.zip', zipFiles(files), 'application/zip');
+}
+
+/* ---- Excel (.xlsx) downloads ---- */
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const xlsxProps = title => ({ title, creator: (ME && ME.name) || '' });
+function repSheet(name) { const R = repTables(), rows = xlsxTableRows(R, S.settings.name + ', amounts in ' + S.settings.currency); return { name, rows, widths: xlsxWidths(rows) }; }
+function repName(id) { let n = id; REPORTS.forEach(([g, l]) => l.forEach(([i, nm]) => { if (i === id) n = nm; })); return n; }
+function exportXlsx() { const R = repTables(); saveFile('tcn-' + ui.rep.kind + '-' + ui.rep.to + '.xlsx', xlsxBuild([repSheet(repName(ui.rep.kind))], xlsxProps(R.title)), XLSX_MIME); }
+/* One simple list as a workbook: head = column titles; rows = arrays; money / int / date list the column numbers to store as real numbers or dates. */
+function saveSheet(o) {
+  const rows = [[{ v: o.title, s: 'title' }], [{ v: S.settings.name + ', amounts in ' + S.settings.currency, s: 'note' }], [], o.head.map((h, i) => ({ v: h, s: (o.money || []).concat(o.int || []).includes(i) ? 'headr' : 'head' }))];
+  o.rows.forEach(r => rows.push(r.map((c, i) => {
+    if (c === null || c === undefined || c === '') return null;
+    if ((o.money || []).includes(i)) { const n = Number(String(c).replace(/,/g, '')); return isFinite(n) ? { v: n, s: 'money' } : String(c); }
+    if ((o.int || []).includes(i)) { const n = Number(c); return isFinite(n) ? { v: n, s: 'int' } : String(c); }
+    if ((o.date || []).includes(i) && /^\d{4}-\d{2}-\d{2}$/.test(c)) return { v: c, s: 'date' };
+    return typeof c === 'number' ? c : String(c);
+  })));
+  const w = xlsxWidths(rows); o.head.forEach((h, i) => { w[i] = Math.max(w[i] || 8, Math.min(30, h.length + 2)); });
+  saveFile(o.file, xlsxBuild([{ name: o.name || o.title, rows, widths: w, freeze: 4 }], xlsxProps(o.title)), XLSX_MIME);
+}
+function accountantPackXlsx() {
+  const keep = ui.rep.kind, from = ui.rep.from, to = ui.rep.to, sheets = [], m2 = c => c / 100;
+  try { REPORTS.forEach(([g, l]) => l.forEach(([id, name]) => { if (id === 'party') return; ui.rep.kind = id; sheets.push(repSheet(name)); })); } finally { ui.rep.kind = keep; }
+  const acc = new Map(S.accounts.map(a => [a.id, a])), jr = [[{ v: 'Journal lines, ' + fmtDate(from) + ' to ' + fmtDate(to), s: 'title' }], [], ['Entry', 'Date', 'Source', 'Memo', 'Reference', 'Project', 'Customer or supplier', 'Account code', 'Account name', 'Debit', 'Credit'].map((h, i) => ({ v: h, s: i > 8 ? 'headr' : 'head' }))];
+  S.entries.filter(e => e.date >= from && e.date <= to).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.no < b.no ? -1 : 1).forEach(e => e.lines.forEach(l => { const a = acc.get(l.acct) || {}; jr.push([e.no, { v: e.date, s: 'date' }, e.source, e.memo, e.ref, e.project || '', e.partyId ? partyName(e.partyId) : '', a.code || '', a.name || '', l.debit ? { v: m2(l.debit), s: 'money' } : null, l.credit ? { v: m2(l.credit), s: 'money' } : null]); }));
+  const ca = [[{ v: 'Chart of accounts', s: 'title' }], [], ['Code', 'Name', 'Type', 'Active'].map(h => ({ v: h, s: 'head' }))].concat(S.accounts.map(a => [a.code, a.name, a.type, a.active === false ? 'no' : 'yes']));
+  const info = [[{ v: S.settings.name, s: 'title' }], [{ v: 'Accountant pack', s: 'b' }], [], ['Period for range reports and the journal: ' + from + ' to ' + to], ['As-of reports (trial balance, balance sheet, aging, stock) are as of ' + to], ['Created ' + new Date().toISOString().slice(0, 10) + ' by ' + (ME && ME.name || '')], ['Amounts are in ' + S.settings.currency + '. These are working figures to help prepare returns; your accountant confirms them.'], [], [{ v: 'Sheets in this workbook', s: 'b' }]].concat(sheets.map(s => [s.name])).concat([['Journal lines'], ['Chart of accounts']]);
+  sheets.unshift({ name: 'Read me', rows: info, widths: [90] });
+  sheets.push({ name: 'Journal lines', rows: jr, widths: [10, 12, 12, 30, 14, 18, 22, 12, 28, 14, 14], freeze: 3 }, { name: 'Chart of accounts', rows: ca, widths: [10, 36, 16, 8], freeze: 3 });
+  saveFile('accountant-pack-' + to + '.xlsx', xlsxBuild(sheets, xlsxProps('Accountant pack ' + to)), XLSX_MIME);
 }
 function saveFile(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type: type || 'text/csv;charset=utf-8' }));

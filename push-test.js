@@ -24,8 +24,8 @@ function browser() { const e = crypto.createECDH('prime256v1'); e.generateKeys()
   try {
     const A = client(), Bo = client(), C = client();
     ok((await A('POST', '/api/setup', { business: 'TCN Test', name: 'Ann', username: 'ann', password: 'password-1', example: true })).s === 200, 'setup');
-    ok((await A('POST', '/api/users', { name: 'Bob', username: 'bob', role: 'staff', password: 'password-1', payroll: false })).s === 200, 'add bob');
-    ok((await A('POST', '/api/users', { name: 'Cat Lopez', username: 'cat', role: 'viewer', password: 'password-1', acct: false, hr: true, payroll: false })).s === 200, 'add an employee-only login');
+    ok((await A('POST', '/api/users', { name: 'Bob', username: 'bob', role: 'accounting', password: 'password-1', payroll: false })).s === 200, 'add bob');
+    ok((await A('POST', '/api/users', { name: 'Cat Lopez', username: 'cat', role: 'viewonly', password: 'password-1', acct: false, hr: true, payroll: false })).s === 200, 'add an employee-only login');
     await Bo('POST', '/api/login', { username: 'bob', password: 'password-1' }); await C('POST', '/api/login', { username: 'cat', password: 'password-1' });
     ok((await client()('GET', '/api/push/key')).s === 401, 'alerts need a login');
     const key = (await Bo('GET', '/api/push/key')).j.key; ok(Buffer.from(key, 'base64url').length === 65, 'server shares its public key'); ok((await Bo('GET', '/api/push/key')).j.key === key, 'the key stays the same');

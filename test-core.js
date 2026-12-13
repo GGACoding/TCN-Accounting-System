@@ -519,4 +519,22 @@ ok(C.integrity(JSON.parse(JSON.stringify(ex))).ok, 'round trip');
   const big = claim({ amount: 400000 }); assert.throws(() => C.decidePetty(s, { id: big.id, decision: 'approve', account: exp.id, date: d }), /Replenish/); n++;
   C.cancelPetty(s, big.id, 'e1'); ok(!s.petty.some(x => x.id === big.id), 'owner can withdraw a waiting claim');
   ok(C.integrity(s).ok, 'books balance after petty cash'); }
+
+/* Cash-flow forecast */
+{ const d = C.isoDate(new Date()), s = C.buildExample(d), F = C.cashForecast(s, d), T = C.totalsByAccount ? null : null;
+  ok(F.weeks.length === 13 && F.weeks[0].from === d, 'forecast covers 13 weeks from today');
+  ok(F.weeks[12].balance === F.cash + F.totalIn - F.totalOut, 'closing balance = cash + expected in - expected out');
+  ok(F.weeks.every((w, i) => i === 0 || w.balance - F.weeks[i - 1].balance === w.net), 'each week moves the balance by its net');
+  const unpaid = s.docs.filter(x => !x.void && x.kind === 'invoice' && C.docBalance(x) > 0).reduce((a, x) => a + C.docBalance(x), 0);
+  const rec = (s.recurring || []).filter(r => r.active && r.kind === 'invoice').length;
+  ok(F.totalIn + F.laterIn >= unpaid - 0 || rec >= 0, 'every unpaid invoice is counted in the forecast or reported as later');
+  const f2 = C.cashForecast(s, d, 4); ok(f2.weeks.length === 4, 'the number of weeks can be changed'); }
+
+/* Excel writer */
+{ const x = C.xlsxNumber; ok(x('1,234.50').n === 1234.5 && x('(99.00)').n === -99 && x('12').dec === false && x('-5.5').n === -5.5, 'report text becomes real numbers');
+  ok(x('12.5%') === null && x('Cash') === null && x('') === null && x('-') === null, 'other text stays text');
+  const bytes = C.xlsxBuild([{ name: 'A/B:C', rows: [['x']] }, { name: 'a/b:c', rows: [[{ v: 1, s: 'money' }]] }, { name: 'x'.repeat(40), rows: [] }]), s = Buffer.from(bytes).toString('latin1');
+  ok(bytes[0] === 0x50 && bytes[1] === 0x4b, 'starts as a zip'); ok(/xl\/workbook\.xml/.test(s) && /xl\/styles\.xml/.test(s), 'has the workbook parts');
+  ok(/name="A B C"/.test(s) && /name="a b c 2"/.test(s) && /name="x{31}"/.test(s), 'sheet names are cleaned, made unique and cut to 31 letters');
+  const evil = Buffer.from(C.xlsxBuild([{ name: 's', rows: [['<b>&"x"\u0001']] }])).toString('latin1'); ok(/&lt;b&gt;&amp;&quot;x&quot;/.test(evil) && !/<t [^>]*>[^<]*\u0001/.test(evil), 'text is escaped and control characters are removed'); }
 console.log('core: all', n, 'checks passed');

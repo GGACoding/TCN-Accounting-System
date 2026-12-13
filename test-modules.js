@@ -1,0 +1,65 @@
+// Module access inside a tile. Run: node test-modules.js
+const { spawn } = require('node:child_process'); const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
+let n = 0; const ok = (c, m) => { n++; if (!c) { console.error('FAIL: ' + m); process.exitCode = 1; throw new Error(m); } };
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mods-')), PORT = 3967; let srv;
+const start = async () => { srv = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT, HOST: '127.0.0.1', SAMPLE_MODE: '1', DATA_DIR: dir }, stdio: ['ignore', 'ignore', process.env.DBG ? 'inherit' : 'ignore'] }); for (let i = 0; i < 60; i++) { try { await fetch('http://127.0.0.1:' + PORT + '/api/session'); return; } catch (e) { await new Promise(r => setTimeout(r, 150)); } } throw new Error('no start'); };
+const stop = () => new Promise(r => { if (!srv || srv.exitCode !== null) return r(); srv.on('exit', r); srv.kill('SIGTERM'); });
+const client = () => { let ck = ''; return async (m, u, b) => { const r = await fetch('http://127.0.0.1:' + PORT + u, { method: m, headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'tcn', Cookie: ck }, body: b ? JSON.stringify(b) : undefined }); const sc = r.headers.get('set-cookie'); if (sc) ck = sc.split(';')[0]; let j = {}; try { j = await r.json(); } catch (e) { /* none */ } return { s: r.status, j }; }; };
+const login = async (u, p) => { const c = client(); const r = await c('POST', '/api/login', { username: u, password: p }); ok(r.s === 200, u + ' signs in'); return c; };
+
+(async () => {
+  try {
+    await start();
+    const A = await login('admin', 'Sample-Admin-1'), Acc = await login('accountant', 'Sample-Staff-1'), V = await login('viewer', 'Sample-View-1');
+    ok((await A('POST', '/api/op', { op: 'loadExample', args: {} })).s === 200, 'example books loaded');
+    const users = (await A('GET', '/api/users')).j.users, uid = n => users.find(u => u.username === n).id;
+    const set = (name, mods) => A('POST', '/api/users/' + uid(name), { mods });
+    const full = (await Acc('GET', '/api/state')).j.state;
+    ok(full.docs.some(d => d.kind === 'bill') && full.entries.length > 5, 'before limiting, the accountant sees everything');
+    const inv = full.docs.find(d => d.kind === 'invoice' && !d.void && d.total - (d.paid || 0) > 100000), bill = full.docs.find(d => d.kind === 'bill' && !d.void && d.total - (d.paid || 0) > 100000);
+    const cash = full.accounts.find(a => a.code === '1010').id;
+    ok((await set('accountant', { acct: [] })).s === 400, 'an empty Accounting list is refused');
+    ok((await set('accountant', { acct: ['sales', 'nonsense'] })).s === 400, 'an unknown module is refused');
+    ok((await set('accountant', { acct: 'sales' })).s === 400, 'a non-list is refused');
+    ok((await Acc('POST', '/api/users/' + uid('accountant'), { mods: { acct: ['sales'] } })).s === 403, 'a non-administrator cannot change modules');
+    const r = await set('accountant', { acct: ['sales'] }); ok(r.s === 200, 'sales only saved');
+    const pubU = r.j.users.find(u => u.username === 'accountant'); ok(JSON.stringify(pubU.mods.acct) === '["sales"]' && Array.isArray(pubU.mods.teams) && pubU.mods.teams.length === 0 && pubU.teams === false, 'login shows the limit and no Teams tile');
+    const st = (await Acc('GET', '/api/state')).j.state;
+    ok(st.docs.length > 0 && st.docs.every(d => d.kind === 'invoice'), 'only invoices come down (' + st.docs.length + ')');
+    ok(st.entries.length === 0 && st.assets.length === 0 && st.accruals.length === 0 && st.recurring.length === 0 && st.recons.length === 0 && (st.petty || []).length === 0 && st.tasks.length === 0, 'no ledger, assets, accruals, bank or tasks');
+    ok(st.parties.every(p => p.kind !== 'supplier') && st.parties.length > 0, 'no suppliers');
+    ok((st.orders || []).every(o => o.kind === 'quote' || o.kind === 'so'), 'only quotations and sales orders');
+    const op = (c, name, args) => c('POST', '/api/op', { op: name, args });
+    ok((await op(Acc, 'recordPayment', { docId: inv.id, date: '2026-12-02', amount: 50000, cwt: 0, account: cash })).s === 200, 'can take a payment on an invoice');
+    ok((await op(Acc, 'recordPayment', { docId: bill.id, date: '2026-12-02', amount: 50000, cwt: 0, account: cash })).s === 403, 'cannot pay a bill');
+    ok((await op(Acc, 'createDoc', { kind: 'bill', party: 'X', date: '2026-12-02', items: [] })).s === 403, 'cannot create a bill');
+    ok((await op(Acc, 'postEntry', { date: '2026-12-02', memo: 'x', lines: [] })).s === 403, 'cannot post a journal entry');
+    ok((await op(Acc, 'saveParty', { name: 'Zed', kind: 'customer' })).s === 403, 'cannot add contacts');
+    ok((await op(Acc, 'saveTask', { projectId: st.projects[0].id, title: 'x', start: '2026-12-01', due: '2026-12-02' })).s === 403, 'cannot add tasks without Projects or Teams');
+    ok((await op(Acc, 'saveOrder', { kind: 'po', party: 'X', date: '2026-12-03', items: [] })).s === 403, 'cannot create a purchase order');
+    ok((await op(Acc, 'saveOrder', { kind: 'quote', party: 'Northpoint Co-working', date: '2026-12-03', vatMode: 'exclusive', items: [{ desc: 'Panels', qty: 1, price: 100000, vat: 'vat', account: full.accounts.find(a => a.type === 'revenue').id }] })).s !== 403, 'can create a quotation');
+    ok((await op(Acc, 'setLockDate', { date: '2026-01-01' })).s === 403, 'admin-only actions stay admin-only');
+    ok((await set('accountant', { acct: ['sales', 'purchases'] })).s === 200, 'sales and purchases');
+    const st2 = (await Acc('GET', '/api/state')).j.state; ok(st2.docs.some(d => d.kind === 'bill') && st2.parties.some(p => p.kind === 'supplier'), 'bills and suppliers appear');
+    ok((await op(Acc, 'recordPayment', { docId: bill.id, date: '2026-12-02', amount: 50000, cwt: 0, account: cash })).s !== 403, 'can now pay a bill');
+    ok((await op(Acc, 'postEntry', { date: '2026-12-02', memo: 'x', lines: [] })).s === 403, 'still no journal');
+    ok((await set('accountant', { teams: ['tracker'] })).s === 200, 'tracker module given');
+    const st3 = (await Acc('GET', '/api/state')).j.state; ok(st3.tasks.length > 0, 'tasks come down with the tracker module');
+    ok((await op(Acc, 'saveTask', { projectId: st3.projects[0].id, title: 'Tracker task', start: '2026-12-01', due: '2026-12-09' })).s === 200, 'can add a task through Teams');
+    ok((await op(Acc, 'saveProject', { name: 'New job', customer: 'Northpoint Co-working' })).s === 403, 'cannot add a project without the Projects module');
+    ok((await set('accountant', { acct: null, teams: null })).s === 200, 'back to all modules');
+    const st4 = (await Acc('GET', '/api/state')).j.state; ok(st4.entries.length > 5, 'full books again');
+    const u4 = (await A('GET', '/api/users')).j.users.find(u => u.username === 'accountant'); ok(!u4.mods.acct && !u4.mods.teams, 'nothing stored');
+    ok((await op(Acc, 'postEntry', { date: '2026-12-02', memo: 'x', lines: [] })).s !== 403, 'journal allowed again');
+    ok((await V('GET', '/api/activity/meta')).s === 200, 'viewer has activity by default');
+    ok((await set('viewer', { mgmt: ['mgmt'] })).s === 200, 'overview only');
+    const few = await V('GET', '/api/activity?limit=200&kinds=task'); ok(few.s === 200 && few.j.rows.length <= 8, 'overview only: latest few rows (' + few.j.rows.length + ')');
+    ok((await V('GET', '/api/activity/meta')).s === 403, 'overview only: no client list');
+    ok((await set('viewer', { mgmt: ['mgact'] })).s === 200 && (await V('GET', '/api/activity/meta')).s === 200, 'client activity only');
+    ok((await set('viewer', { acct: ['sales'], mgmt: ['mgmt'] })).s === 200, 'overview with limited Accounting saved');
+    ok((await V('GET', '/api/activity')).s === 403, 'overview needs every Accounting module, so nothing is left to open');
+    ok((await set('viewer', { acct: null, mgmt: null })).s === 200 && (await V('GET', '/api/activity')).s === 200, 'reset');
+    ok((await set('admin', { acct: ['sales'] })).s === 200 && JSON.stringify((await A('GET', '/api/users')).j.users.find(u => u.username === 'admin').mods) === '{}', 'administrators are never limited');
+    console.log('module tests:', n, 'passed');
+  } catch (e) { console.error(e.message); process.exitCode = 1; } finally { await stop(); }
+})();

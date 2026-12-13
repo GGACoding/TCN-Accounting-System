@@ -46,7 +46,7 @@ Environment variables: `PORT` (3000), `HOST` (127.0.0.1; use 0.0.0.0 when hosted
   - **Time settings**: shift start and end, break, grace period, rest days, minimum overtime, holidays; each employee can have their own shift.
   - **Fill from time records** on a new pay run sets absences, late minutes, overtime hours, holiday work and rest-day premium for every employee for the cutoff. Every box can still be changed before posting.
   - Limits: day shifts only, one in and out per day, no night differential, rest-day work is paid as a premium on the daily rate.
-- **Sales role**: a user with the Sales role sees only Sales (quotations) and Projects. The server gives them a cut-down copy of the books: customers, items without costs, quotations, projects and revenue accounts. They receive no ledger, invoices, bills, stock costs or payroll, and the server refuses any other action. They can create and edit quotations and projects, and mark quotations accepted or declined. Add them in Team with the role "Sales".
+- **Sales role**: since v3.8 the Sales role is a Teams-only login (project tracker, projects and jobs, quotations, job orders). It has no Accounting tile and receives no ledger, invoices, suppliers or costs.
 - **Multiple warehouses**: stock is held per warehouse. Sales and purchases say which one to use, and stock can be moved between them without changing the books or the cost.
 - **Serial and batch numbers**: mark an item as serial-tracked (booths, pods) or batch-tracked (felts, panels). Receipts, sales, credit notes and transfers record the numbers, a serial can never be sold twice, and each number has a history.
 - **Progress billing**: bill a service quotation in stages (for example 30% / 40% / 30%). The stages always add up to the quotation. Quotations with stocked items are invoiced normally so stock and cost of sales are recorded.
@@ -82,7 +82,7 @@ Environment variables: `PORT` (3000), `HOST` (127.0.0.1; use 0.0.0.0 when hosted
 
 ## People and access
 
-Each person has their own login. Roles: **Viewer** (read), **Staff** (post invoices, bills, payments, stock, entries), **Admin** (also void and reverse, accounts, people, settings, backups). Each person also gets **Accounting**, **HR (own time)** and **HR manager** (payroll) checkboxes in Team, plus a link to their employee record for the time clock. **Payroll access** (HR manager) is a separate checkbox per person, because salaries are sensitive; admins always have it. People without it cannot see payroll data, and the server refuses their requests (not just the interface). Every entry shows who posted it, and Team shows a recent activity log.
+Each person has their own login. Roles (v3.8): **Accounting**, **Admin**, **HR**, **Management**, **Sales** and **View-only**; see the v3.8 section. Each person also gets **Accounting**, **HR (own time)** and **HR manager** (payroll) checkboxes in Team, plus a link to their employee record for the time clock. **Payroll access** (HR manager) is a separate checkbox per person, because salaries are sensitive; admins always have it. People without it cannot see payroll data, and the server refuses their requests (not just the interface). Every entry shows who posted it, and Team shows a recent activity log.
 
 ## Deploying (about 30 users)
 
@@ -193,7 +193,7 @@ Every area (Accounting, HR, Employee, Teams) now uses the same bottom bar on a p
 
 ## v3.3 License card
 
-- A **License** tile appears on the tiles page for administrators and for viewers with accounting access (owners and auditors). Staff, Sales, HR-only and Employee logins do not see it.
+- A **License** tile appears on the tiles page for administrators and for the Management role (owners and auditors). Other roles do not see it.
 - It opens an interactive 3D metal card for the Simply… AS perpetual license for TCN: move the pointer over it to catch the light, drag or tap it to turn it over, or use Flip card. Arrow keys also turn it. Built with CSS 3D only, no library.
 - The license details (licensee, number, issue date, version, what it covers) are the `LICENSE` block at the top of `public/app-license.js`. Edit that block if any detail changes.
 - New test: `license-ui-test.js`.
@@ -206,3 +206,91 @@ Every area (Accounting, HR, Employee, Teams) now uses the same bottom bar on a p
 
 - The app icon (home screen, install prompt, notifications, browser tab) is now the red metal TCN mark instead of flat red. New files: `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`, `favicon.svg`. The service worker cache name moved to `tcn-shell-v3` so the new icon is picked up.
 - Phones that already installed the app may keep the old icon until it is removed and added again (see section 24 of the guide).
+
+## v3.4 Offline copy (check out and check in)
+
+For a desktop computer that must keep working without internet. Only **one copy of the books is live at a time**, so nothing is ever merged: the copy that comes back replaces the online data.
+
+**Online (administrators): Setup, Offline copy**
+1. **Take the books offline.** Makes one file with all books, payroll, logins, attachments, messages and the audit log. The online system becomes read-only (people can still sign in and look; phones cannot clock in or send claims until it is checked in). The file is also kept on the server in `offline/`, so it can be downloaded again.
+2. **Check in the offline copy.** Choose the *return file* made by the offline copy. A review table shows what is online now against what is coming back. Confirming replaces the online data, keeps a safety copy of the old data in `offline/before-checkin-*.db`, and unlocks. Everyone except the administrator who did it signs in again.
+3. **Cancel the session** unlocks without bringing anything back (for a lost or unneeded offline copy).
+
+**Desktop copy**
+1. Double-click `Start Offline Copy.bat` (needs Node 22.13+). It runs on this computer only (port 3100) and keeps its data in `offline-data/`. **Do not delete that folder until the return file has been checked in.**
+2. First time: choose the file taken from the online system. The usual logins work.
+3. Work as normal. When finished, an administrator opens Setup, Offline copy, **Return to the online system**. That makes the return file and makes the copy read-only so nothing changes after the file is made (**Reopen for editing** undoes this).
+
+**Guards:** only one session at a time; a file from a different session, the original take-offline file, a damaged file, a file with no administrator, or books that do not balance are all refused before anything changes; check-in happens in one database transaction; the desktop copy has its own cookie name so it never clashes with another copy on the same computer.
+
+**Fix in this version:** petty cash claims were kept only in memory and were lost whenever the server restarted. They are now saved with the other records (claims already lost cannot be recovered; approved claims are still in the journal).
+
+Tests: `node test-offline.js` (server, 63 checks, also covers petty cash surviving a restart) and `offline-ui-test.js` (screens).
+
+## v3.5 Management
+
+A **Management** tile on the tiles page, for administrators and for owners or auditors (viewer logins with accounting access). Read only.
+
+- **Overview:** cash and bank, what customers owe (and what is overdue), what we owe suppliers, net income year to date; the "Needs attention" list; **budget against actual** for every project that has a budget (bar turns amber at 90% and red over 100%, with an Over budget tag); profit and loss for this month, last month and year to date; money in and out for six months; receivables and payables by how late they are; team workload and project status; open quotations, sales, job and purchase orders; and the latest team activity.
+- **Client activity:** a timeline of what the team has done, by client (customers and suppliers). Examples: "Task 'Hang panels' reassigned from Sales to HR Manager", "Purchase order PO-0002 created", "Payment received on Invoice SI-0003", with who did it, when, the project and the amount. Filter by client, by person and by type (money, orders, tasks, projects and contacts), search within the list, download as CSV, and page back through older activity.
+
+**How the log is recorded.** The server compares each saved record before and after every change (invoices and bills and their payments and voids, quotations and orders and their status, tasks and who they are assigned to, projects, contacts, manual journal entries), so every screen is covered. A refused change is not logged. The log lives in the database (`activity` table), travels in the offline package, and is cleared and refilled when the books are started over, replaced by the example, or restored.
+
+**Earlier work.** The first time this version starts, records that already exist are added as "earlier record" entries dated by the record (invoices, bills, payments, orders, journal entries, and tasks that have a date). The system never stored who created tasks and contacts, so those show no person. Everything done from now on carries the person and the time.
+
+Tests: `node test-activity.js` (35 checks: access, seeding, who/what for tasks, payments, quotations and POs, filters, paging, restart, start over) and `mgmt-ui-test.js` (screens).
+
+## v3.6 Customizable Management overview
+
+On Management > Overview, choose **Customize** to pick which cards appear (for example, only Cash and bank) and put them in order with the arrows. Figures (cash, receivables, payables, net income) and cards (budget against actual, profit and loss, money in and out, aging, team, open orders, latest activity, alerts) can be mixed freely. The choice is saved on the server for each login (`/api/mgmt/layout`), so it follows the person to any device. "Show everything again" resets it. It is still read only, and it stays available while an offline session is out.
+
+## v3.7 Module access inside a tile
+
+On the Team page, under **Accounting**, **Teams** and (for owners/auditors) **Management**, choose **All modules** or **Only the ones I choose**, then tick the modules. For example, a person can have Accounting but see only Sales and Purchases. Limits are enforced on the server: the person's menus, the data sent to their browser (for instance, no bills, journal, bank or suppliers for a sales-only login) and the actions they can perform. Notes:
+- Choosing "All modules" restores full access; nothing is stored for it.
+- A login limited to some Accounting modules gets no Teams tile unless Teams modules are given.
+- The Management overview adds up the whole books, so it needs all Accounting modules. Client activity can be given on its own.
+- Administrators are never limited. Sales logins keep their existing fixed access.
+
+## v3.8 The six roles
+
+Roles are now ready-made bundles chosen on the Team page. The role sets the person's tiles; an Admin can still tick or untick tiles and narrow them to chosen modules afterwards (v3.7).
+
+| Role | Tiles | Notes |
+|---|---|---|
+| Accounting | Accounting, Teams (Employee if linked) | Can post and edit. Cannot void or reverse, or use Setup, Team and Import data. |
+| Admin | Everything | Never limited. At least one active Admin must exist. |
+| HR | HR and payroll, Employee | Salaries, time records, approvals, payroll. No Accounting or Teams. |
+| Management | Management, License, Accounting (read only), Teams (read only) | For owners and auditors. Cannot post. |
+| Sales | Teams only | Project tracker, projects and jobs, quotations, job orders. |
+| View-only | Accounting (read only), Teams (read only) | Modules can be narrowed. No Management or License. Untick Accounting for an employee-only login. |
+
+Changing a person's role resets their tiles to the new role's bundle and clears any module limits. On first start after the upgrade, existing logins are moved across without losing access: Staff becomes Accounting; Viewer with Accounting becomes Management; Viewer or Staff with payroll and no Accounting becomes HR; Teams-only Staff and the old Sales login become Sales (Teams only); other Viewers become View-only. A safety backup of the database before upgrading is recommended.
+
+## v3.9 Premium touches
+
+- **Two-step sign-in (optional, per person)**: under Setup, "Two-step sign-in". The person adds the shown key to an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password), confirms with a 6-digit code, and from then on signing in needs the password and a fresh code. A code works once. Wrong codes count toward the same lockout as wrong passwords. If someone loses their phone, an Admin presses **Turn off 2-step** on the Team page and the person sets it up again. Recommended for Admin, HR and Management logins. The offline copy does not carry the setting, so sign-in there uses the password only.
+- **Cash forecast, next 13 weeks** (Management overview card; add it with Customize): starts from today's cash and bank, adds unpaid customer invoices and subtracts unpaid supplier bills by due date (overdue ones are placed in the first week), plus repeating invoices and bills that are set up. It warns when cash would run short. Payroll, tax payments and anything not yet entered are not included.
+- **Quick jump**: press Ctrl+K (Cmd+K on Mac), or "/" when not typing, type part of a page name and press Enter. Typing a name, number or project offers "Search everything" which opens Find.
+
+## v3.10 Excel downloads
+
+Reports and lists can now be downloaded as real Excel (.xlsx) workbooks, with numbers stored as numbers (they add up and sort), bold totals, a shaded header and sensible column widths. CSV stays available.
+
+- **Reports**: "Download Excel" for the report on screen, and "Accountant pack (Excel)": one workbook with a Read me sheet, every report on its own sheet, the journal lines for the period (real dates and amounts) and the chart of accounts. The older CSV pack in a ZIP is still there.
+- **Fixed assets** register, **Time summary** (HR) and **Client activity** (Management) each have "Download Excel" beside the CSV button.
+- Built into the app with no extra software: an .xlsx is a ZIP of XML files, which the app already knows how to write. Opens in Excel, LibreOffice and Google Sheets.
+
+## v3.11 HR depth
+
+New HR pages: HR overview, People, Leave calendar, Policies. More under Time settings, Payroll and My information.
+
+- **People file**: department, branch, who the person reports to, regularization and contract dates, bank account for the payroll bank file, shift, and night-differential exemption. Pay, position, type, status and date changes are logged in a History table (HR only). Reminders list probation reaching 6 months, contract ends, last days, birthdays and anniversaries.
+- **Leaving the company**: record the reason and last day, tick the clearance checklist, see a final pay worksheet (salary since the last posted run, late, overtime, night pay, pro-rated 13th month, unused leave cash, loan balances, extra lines) and print it with a quitclaim line. The worksheet is not posted to the books and does not deduct tax or contributions; put the amounts in the last pay run or settle the tax through the year-end adjustment. Close the file to set the person inactive. Print a Certificate of Employment at any time.
+- **Leave**: maternity (calendar days, not paid by the company by default), paternity, solo parent and bereavement with their own yearly allowance; carry-over of unused vacation days up to a limit; a month calendar of who is out. Half-day leave already existed.
+- **Time**: named shifts (including overnight), night differential (default 10% for 10pm to 6am hours, optional per person), Office / Official business / Work from home when clocking in, and a printable daily time record.
+- **Payroll outputs** (Payroll, Remittances): Excel bank file for a posted run, SSS / PhilHealth / Pag-IBIG contribution lists, 1601-C working figures and the 1604-C alphalist data. These are working lists, not the agencies' upload formats.
+- **HR overview**: headcount, turnover, hires and exits, absences, cost by department, and files with missing details, with an Excel download.
+- **Policies and checklists**: policy texts that each employee signs off in My information (a new version asks everyone again); editable onboarding and offboarding checklists.
+
+Recruiting and performance reviews are intentionally not included.

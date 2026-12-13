@@ -35,13 +35,13 @@ function computeSlip(emp, inp, ctx) {
   const basic = emp.rateType === 'daily' ? pr(emp.daily * num(inp.daysWorked)) : pr(emp.monthly / ppm);
   const absence = emp.rateType === 'daily' ? 0 : pr(daily * num(inp.daysAbsent));
   const late = pr(daily / (st.hoursPerDay * 60) * num(inp.lateMin));
-  const ot = pr(hourly * st.otMultiplier * num(inp.otHours));
+  const ot = pr(hourly * st.otMultiplier * num(inp.otHours)), ndPct = Number(((ctx.settings || {}).nd || {}).pct), nd = pr(hourly * (Number.isFinite(ndPct) ? ndPct : 10) / 100 * num(inp.ndHours));
   const dailyPaid = emp.rateType === 'daily';
   const holidayAuto = pr(daily * (num(inp.regHolWorked) * 1 + (dailyPaid ? num(inp.regHolUnworked) : 0) + num(inp.specHolWorked) * 0.3));
   const holiday = Math.round(num(inp.holidayPay)) + holidayAuto, otherTaxable = Math.round(num(inp.otherTaxable)), otherNon = Math.round(num(inp.otherNonTaxable));
   const allowance = pr((emp.allowance || 0) / ppm), deminimis = pr((emp.deminimis || 0) / ppm);
   const basicNet = Math.max(0, basic - absence - late);
-  const gross = basicNet + ot + holiday + otherTaxable + allowance + deminimis + otherNon;
+  const gross = basicNet + ot + nd + holiday + otherTaxable + allowance + deminimis + otherNon;
   const f = monthly ? 1 : st.govTiming === 'first' ? (idx === 1 ? 1 : 0) : st.govTiming === 'second' ? (idx === 2 ? 1 : 0) : 0.5;
   const sss = emp.sss !== false ? sssMonthly(me + (emp.allowance || 0)) : { ee: 0, er: 0, ec: 0, msc: 0 };
   const phic = emp.phic !== false ? phicMonthly(me) : { ee: 0, er: 0 };
@@ -54,7 +54,7 @@ function computeSlip(emp, inp, ctx) {
   const sumLoan = k => loans.filter(l => l.kind === k).reduce((n, l) => n + Math.round(num(l.amount)), 0);
   const loanSss = sumLoan('sss'), loanHdmf = sumLoan('hdmf'), advance = sumLoan('advance'), otherDed = sumLoan('other');
   const deductions = gov + wht + loanSss + loanHdmf + advance + otherDed;
-  return { basic, absence, late, basicNet, ot, holiday, otherTaxable, otherNon, allowance, deminimis, gross, sssEE, sssER, sssEC, phicEE, phicER, hdmfEE, hdmfER, taxable, wht, loanSss, loanHdmf, advance, otherDed, deductions, net: gross - deductions, erTotal: sssER + sssEC + phicER + hdmfER, msc: sss.msc };
+  return { basic, absence, late, basicNet, ot, nd, holiday, otherTaxable, otherNon, allowance, deminimis, gross, sssEE, sssER, sssEC, phicEE, phicER, hdmfEE, hdmfER, taxable, wht, loanSss, loanHdmf, advance, otherDed, deductions, net: gross - deductions, erTotal: sssER + sssEC + phicER + hdmfER, msc: sss.msc };
 }
 /* 13th month: one twelfth of basic pay actually earned in the year (or an amount you type). */
 function computeThirteenth(emp, ytdBasicNet, override) {
@@ -174,7 +174,7 @@ function postRun(s, P, a) {
       const c = computeThirteenth(e, ytdBasic(P, e.id, year), inp.amount);
       return Object.assign(base, c, { basicNet: 0, erTotal: 0 });
     }
-    return Object.assign(base, { autoLoans: auto.map(l => ({ loanId: l.loanId, amount: l.amount })) }, computeSlip(e, inp, ctx), { inputs: { daysWorked: inp.daysWorked, daysAbsent: inp.daysAbsent, lateMin: inp.lateMin, otHours: inp.otHours, regHolWorked: inp.regHolWorked, regHolUnworked: inp.regHolUnworked, specHolWorked: inp.specHolWorked, holidayPay: inp.holidayPay, loans: inp.loans } });
+    return Object.assign(base, { autoLoans: auto.map(l => ({ loanId: l.loanId, amount: l.amount })) }, computeSlip(e, inp, ctx), { inputs: { daysWorked: inp.daysWorked, daysAbsent: inp.daysAbsent, lateMin: inp.lateMin, otHours: inp.otHours, ndHours: inp.ndHours, regHolWorked: inp.regHolWorked, regHolUnworked: inp.regHolUnworked, specHolWorked: inp.specHolWorked, holidayPay: inp.holidayPay, loans: inp.loans } });
   });
   const bad = slips.find(x => x.net < 0); if (bad) throw new Error(bad.name + "'s net pay would be negative. Reduce the deductions.");
   const zero = slips.find(x => x.gross <= 0); if (zero) throw new Error(zero.name + ' has no pay in this run. Remove them or enter days worked.');
@@ -184,7 +184,7 @@ function postRun(s, P, a) {
   const add = (acct, d, c) => { if (!d && !c) return; const x = m.get(acct.id) || { acct: acct.id, debit: 0, credit: 0 }; x.debit += d; x.credit += c; m.set(acct.id, x); };
   if (type === '13th') { add(D('thirteenth'), T.gross, 0); add(D('salariesPayable'), 0, T.net); }
   else {
-    const wages = slips.reduce((n, x) => n + x.basicNet + x.ot + x.holiday + x.otherTaxable + x.otherNon, 0), allow = slips.reduce((n, x) => n + x.allowance + x.deminimis, 0);
+    const wages = slips.reduce((n, x) => n + x.basicNet + x.ot + (x.nd || 0) + x.holiday + x.otherTaxable + x.otherNon, 0), allow = slips.reduce((n, x) => n + x.allowance + x.deminimis, 0);
     add(D('salaries'), wages, 0); add(D('allowances'), allow, 0); add(D('erContrib'), T.erTotal, 0);
     add(D('sss'), 0, T.sssEE + T.sssER + T.sssEC); add(D('phic'), 0, T.phicEE + T.phicER); add(D('hdmf'), 0, T.hdmfEE + T.hdmfER);
     add(D('whtComp'), 0, T.wht);
@@ -279,28 +279,42 @@ function loadStarterHolidays(P, year) { let n = 0; starterHolidays(year).forEach
 function holidaysIn(P, from, to) { return (P.holidays || []).filter(h => h.date >= from && h.date <= to); }
 
 /* ---- Leave ledger ---- */
-const LEAVE_TYPES = { vacation: 'Vacation leave', sick: 'Sick leave', service: 'Service incentive leave', other: 'Other paid leave', unpaid: 'Leave without pay' };
+const LEAVE_TYPES = { vacation: 'Vacation leave', sick: 'Sick leave', service: 'Service incentive leave', other: 'Other paid leave', maternity: 'Maternity leave', paternity: 'Paternity leave', solo: 'Solo parent leave', bereavement: 'Bereavement leave', unpaid: 'Leave without pay' };
+/* Leave that comes with its own allowance and does not use up the yearly paid leave credits. days = allowed a year (company can change), cal = counted in calendar days, paid = the company pays the days (maternity is normally paid by SSS, so it is not deducted or paid in payroll by default). */
+const LEAVE_BENEFITS = { maternity: { days: 105, cal: true, paid: false }, paternity: { days: 7, cal: false, paid: true }, solo: { days: 7, cal: false, paid: true }, bereavement: { days: 3, cal: false, paid: true } };
+function benefitPolicy(P, type) { const o = ((P.settings || {}).benefitLeave || {})[type] || {}, d = LEAVE_BENEFITS[type]; if (!d) return null; return { days: o.days === undefined ? d.days : o.days, paid: o.paid === undefined ? d.paid : !!o.paid, cal: d.cal }; }
+/* True when a leave of this type is not paid by the company (deducted from pay). */
+function leaveUnpaid(P, type) { if (type === 'unpaid') return true; const b = benefitPolicy(P, type); return !!b && !b.paid; }
 function leaveEntitlement(emp) { return emp.leaveDays === undefined ? 5 : emp.leaveDays; }
+function carryFor(P, e, year) {
+  const max = Number((P.settings || {}).carryMax) || 0; if (max <= 0) return 0;
+  const py = String(Number(year) - 1), used = (P.leaves || []).filter(l => l.emp === e.id && l.date.slice(0, 4) === py && PAID_LEAVE.includes(l.type)).reduce((n, l) => n + l.days, 0);
+  if (e.hired && e.hired.slice(0, 4) > py) return 0;
+  return Math.max(0, Math.min(max, leaveEntitlement(e) - used));
+}
 function leaveBalances(P, year) {
   return P.employees.map(e => {
     const mine = (P.leaves || []).filter(l => l.emp === e.id && l.date.slice(0, 4) === String(year));
-    const paid = mine.filter(l => l.type !== 'unpaid').reduce((n, l) => n + l.days, 0), unpaid = mine.filter(l => l.type === 'unpaid').reduce((n, l) => n + l.days, 0);
-    const credit = leaveEntitlement(e), left = credit - paid;
-    const byType = PAID_LEAVE.map(k => { const u = mine.filter(l => l.type === k).reduce((n, l) => n + l.days, 0); if (!e.leaveCredits) return { type: k, credit: null, used: u, left: null }; const c = e.leaveCredits[k] || 0; return { type: k, credit: c, used: u, left: c - u }; });
-    return { emp: e, credit, paid, unpaid, left, byType, cash: Math.max(0, pr(dailyRate(e, PAY_DEFAULTS) * left)) };
+    const paid = mine.filter(l => PAID_LEAVE.includes(l.type)).reduce((n, l) => n + l.days, 0), unpaid = mine.filter(l => l.type === 'unpaid').reduce((n, l) => n + l.days, 0);
+    const carry = carryFor(P, e, year), credit = leaveEntitlement(e) + carry, left = credit - paid;
+    const byType = PAID_LEAVE.map(k => { const u = mine.filter(l => l.type === k).reduce((n, l) => n + l.days, 0); if (!e.leaveCredits) return { type: k, credit: null, used: u, left: null }; const c = (e.leaveCredits[k] || 0) + (k === 'vacation' ? carry : 0); return { type: k, credit: c, used: u, left: c - u }; });
+    const benefit = Object.keys(LEAVE_BENEFITS).map(k => { const b = benefitPolicy(P, k), u = mine.filter(l => l.type === k).reduce((n, l) => n + l.days, 0); return { type: k, allowed: b.days, used: u, left: b.days - u, paid: b.paid, cal: b.cal }; });
+    return { emp: e, credit, carry, paid, unpaid, left, byType, benefit, cash: Math.max(0, pr(dailyRate(e, PAY_DEFAULTS) * left)) };
   });
 }
 function saveLeave(P, a) {
   P.leaves = P.leaves || []; P.seq.leave = P.seq.leave || 0;
   const e = P.employees.find(x => x.id === a.emp); if (!e) throw new Error('Choose an employee.');
   if (!PC.validDate(a.date)) throw new Error('Enter a valid date.'); if (!LEAVE_TYPES[a.type]) throw new Error('Choose the type of leave.');
-  const days = Number(a.days); if (!(days > 0) || days > 30 || Math.abs(days * 2 - Math.round(days * 2)) > 1e-9) throw new Error('Days must be in halves, from 0.5 to 30.');
-  if (a.type !== 'unpaid') { const bal = leaveBalances(P, a.date.slice(0, 4)).find(r => r.emp.id === e.id); if (days > bal.left + 1e-9) throw new Error(e.name + ' has only ' + bal.left + ' day(s) of leave credit left in ' + a.date.slice(0, 4) + '.');
+  const days = Number(a.days), ben = LEAVE_BENEFITS[a.type] ? benefitPolicy(P, a.type) : null;
+  if (!(days > 0) || days > (ben ? 120 : 30) || Math.abs(days * 2 - Math.round(days * 2)) > 1e-9) throw new Error('Days must be in halves, from 0.5 to ' + (ben ? 120 : 30) + '.');
+  if (ben) { const used = (P.leaves || []).filter(l => l.emp === e.id && l.type === a.type && l.date.slice(0, 4) === a.date.slice(0, 4)).reduce((n, l) => n + l.days, 0); if (days > ben.days - used + 1e-9) throw new Error(e.name + ' has only ' + Math.max(0, ben.days - used) + ' day(s) of ' + LEAVE_TYPES[a.type].toLowerCase() + ' left in ' + a.date.slice(0, 4) + '.'); }
+  else if (a.type !== 'unpaid') { const bal = leaveBalances(P, a.date.slice(0, 4)).find(r => r.emp.id === e.id); if (days > bal.left + 1e-9) throw new Error(e.name + ' has only ' + bal.left + ' day(s) of leave credit left in ' + a.date.slice(0, 4) + '.');
     const bt = bal.byType && bal.byType.find(x => x.type === a.type); if (bt && bt.left !== null && days > bt.left + 1e-9) throw new Error(e.name + ' has only ' + bt.left + ' day(s) of ' + LEAVE_TYPES[a.type].toLowerCase() + ' left in ' + a.date.slice(0, 4) + '.'); }
   P.seq.leave++; const l = { id: 'l' + P.seq.leave, emp: e.id, date: a.date, days, type: a.type, note: (a.note || '').trim().slice(0, 150) }; P.leaves.push(l); return l;
 }
 function deleteLeave(P, id) { const i = (P.leaves || []).findIndex(l => l.id === id); if (i < 0) throw new Error('Leave entry not found.'); return P.leaves.splice(i, 1)[0]; }
-function unpaidLeaveDays(P, empId, from, to) { return (P.leaves || []).filter(l => l.emp === empId && l.type === 'unpaid' && l.date >= from && l.date <= to).reduce((n, l) => n + l.days, 0); }
+function unpaidLeaveDays(P, empId, from, to) { return (P.leaves || []).filter(l => l.emp === empId && leaveUnpaid(P, l.type) && l.date >= from && l.date <= to).reduce((n, l) => n + l.days, 0); }
 
 /* ---- Year-end annualization (BIR Form 2316 data) ---- */
 /* Annual income tax table for individuals (TRAIN, from 2023): up to 250,000 nil; 15%, 20%, 25%, 30%, 35% above the steps. */
@@ -341,4 +355,4 @@ function buildExamplePayroll(s, today) {
   return P;
 }
 
-if (typeof module !== 'undefined') module.exports = { EMP_TYPES, PAID_LEAVE, empType, employeeHistory, deleteEmployee, saveMyInfo, cleanContact, importEmployees, PAY_DEFAULTS, THIRTEENTH_EXEMPT, newPayroll, sssMonthly, phicMonthly, hdmfMonthly, whtOn, monthlyEq, dailyRate, computeSlip, computeThirteenth, ytdBasic, saveEmployee, saveSettings, runTotals, postRun, payRun, voidRun, LOAN_KINDS, loanDue, saveLoan, cancelLoan, remittances, buildExamplePayroll, HOLIDAY_TYPES, saveHoliday, deleteHoliday, starterHolidays, loadStarterHolidays, holidaysIn, LEAVE_TYPES, leaveEntitlement, leaveBalances, saveLeave, deleteLeave, unpaidLeaveDays, ANNUAL_TAX, annualTax, annualize };
+if (typeof module !== 'undefined') module.exports = { LEAVE_BENEFITS, benefitPolicy, leaveUnpaid, carryFor, EMP_TYPES, PAID_LEAVE, empType, employeeHistory, deleteEmployee, saveMyInfo, cleanContact, importEmployees, PAY_DEFAULTS, THIRTEENTH_EXEMPT, newPayroll, sssMonthly, phicMonthly, hdmfMonthly, whtOn, monthlyEq, dailyRate, computeSlip, computeThirteenth, ytdBasic, saveEmployee, saveSettings, runTotals, postRun, payRun, voidRun, LOAN_KINDS, loanDue, saveLoan, cancelLoan, remittances, buildExamplePayroll, HOLIDAY_TYPES, saveHoliday, deleteHoliday, starterHolidays, loadStarterHolidays, holidaysIn, LEAVE_TYPES, leaveEntitlement, leaveBalances, saveLeave, deleteLeave, unpaidLeaveDays, ANNUAL_TAX, annualTax, annualize };

@@ -6,6 +6,7 @@ function themeBtn() { const d = window.themeIsDark && window.themeIsDark(); retu
 
 function viewAuth() {
   const a = ui.auth, f = ui.au;
+  if (OFF && OFF.mode === 'copy' && !OFF.loaded) return offLoadView();
   if (a.setupNeeded) return `<div class="authbox panel"><form class="stack" data-form="setup" novalidate><h1>Set up TCN Accounting System</h1>
     <p class="muted" style="margin:0">Create the first account. It becomes the administrator, and can add everyone else afterwards.</p>
     <label class="f" for="au-biz">Business name<input id="au-biz" value="${esc(f.business)}" data-bind="au.business" placeholder="TCN Interior Solution, Inc."></label>
@@ -15,9 +16,10 @@ function viewAuth() {
     ${a.setupCode ? `<label class="f" for="au-code">Setup code (given by whoever deployed this server)<input id="au-code" type="password" value="${esc(f.setupCode || '')}" data-bind="au.setupCode" autocomplete="off"></label>` : ''}
     <label class="chk" for="au-ex"><input id="au-ex" type="checkbox" ${f.example ? 'checked' : ''} data-bind="au.example"> Start with a sample business so I can look around first</label>
     ${ui.err ? `<div class="err" role="alert">${esc(ui.err)}</div>` : ''}<button class="btn" type="submit">Create account</button></form></div>`;
-  return `<div class="authbox panel"><form class="stack" data-form="login" novalidate><h1>Sign in</h1>
+  return `<div class="authbox panel"><form class="stack" data-form="login" novalidate><h1>Sign in</h1>${offAuthNote()}
     <label class="f" for="au-user">Username<input id="au-user" value="${esc(f.username)}" data-bind="au.username" autocomplete="username" autocapitalize="none"></label>
     <label class="f" for="au-pw">Password<input id="au-pw" type="password" value="${esc(f.password)}" data-bind="au.password" autocomplete="current-password"></label>
+    ${f.need2fa ? `<label class="f" for="au-code">6-digit code from your authenticator app<input id="au-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" value="${esc(f.code || '')}" data-bind="au.code" class="mono"></label>` : ''}
     ${ui.err ? `<div class="err" role="alert">${esc(ui.err)}</div>` : ''}<button class="btn" type="submit">Sign in</button>
     <p class="muted small" style="margin:0">Forgot your password? Ask your administrator to reset it under Team.</p></form>
     ${a.sample ? `<div class="stack" style="margin-top:1rem"><h2 style="margin:0">Sample accounts</h2><p class="muted small" style="margin:0">This is a demonstration. Choose an account to fill in the sign-in form, then press Sign in.</p>${a.sample.map(u => `<button type="button" class="btn ghost" style="text-align:left;justify-content:flex-start;height:auto;padding:.6rem .8rem" data-act="fillSample" data-u="${esc(u.username)}"><span><strong>${esc(u.name)}</strong><br><span class="muted small">${esc(u.note)}</span></span></button>`).join('')}</div>` : ''}</div>`;
@@ -25,16 +27,17 @@ function viewAuth() {
 
 const VIEWS = {
   bank: viewBank, quotes: () => viewOrders('quote'), jobs: () => viewOrders('jo'), projects: viewProjects, tracker: viewTracker, find: viewFind, recurring: viewRecurring, assets: viewAssets, import: viewImport, accruals: viewAccruals, overview: viewOverview, sales: () => (isSales() ? todoCard() : '') + viewDocs('invoice'), purchases: () => viewDocs('bill'), inventory: viewInventory, payroll: viewPayroll,
-  license: viewLicense, chat: viewChat, petty: viewPetty, mypetty: viewMyPetty, mytime: viewMyTime, myslips: viewMySlips, myleave: viewMyLeave, myinfo: viewMyInfo, timerec: viewTimeRec, approvals: viewApprovals, timeset: viewTimeSet, journal: viewJournal, ledger: viewLedger, accounts: viewAccounts, contacts: viewContacts, reports: viewReports, team: viewTeam, setup: viewSetup,
+  license: viewLicense, mgmt: viewMgmt, mgact: viewMgAct, chat: viewChat, petty: viewPetty, mypetty: viewMyPetty, mytime: viewMyTime, myslips: viewMySlips, myleave: viewMyLeave, myinfo: viewMyInfo, timerec: viewTimeRec, approvals: viewApprovals, timeset: viewTimeSet, journal: viewJournal, ledger: viewLedger, accounts: viewAccounts, contacts: viewContacts, reports: viewReports, team: viewTeam, setup: viewSetup,
 };
 
 function computeTabs() {
   if (ui.area === 'hr') { TABS = canPayroll() ? NAV_HR.flatMap(g => g[1]) : []; return; }
   if (ui.area === 'emp') { TABS = NAV_EMP.flatMap(g => g[1]); return; }
-  if (ui.area === 'teams') { TABS = NAV_TEAMS.flatMap(g => g[1]); return; }
+  if (ui.area === 'teams') { TABS = NAV_TEAMS.flatMap(g => g[1]).filter(t => modOn('teams', t[0])); return; }
   if (ui.area === 'chat') { TABS = NAV_CHAT.flatMap(g => g[1]); return; }
   if (ui.area === 'license') { TABS = canLicense() ? NAV_LICENSE.flatMap(g => g[1]) : []; return; }
-  TABS = isSales() ? TABS_ALL.filter(([k]) => k === 'sales' || k === 'projects') : TABS_ALL.filter(([k]) => ((k !== 'team' && k !== 'import') || can('admin')) && (k !== 'payroll' || canPayroll())); }
+  if (ui.area === 'mgmt') { TABS = canManage() ? NAV_MGMT.flatMap(g => g[1]).filter(t => t[0] === 'mgmt' ? mgOverviewOn() : mgActivityOn()) : []; return; }
+  TABS = isSales() ? TABS_ALL.filter(([k]) => k === 'sales' || k === 'projects') : TABS_ALL.filter(([k]) => ((k !== 'team' && k !== 'import') || can('admin')) && (k !== 'payroll' || canPayroll()) && (!ACCT_MODULES.includes(k) || modOn('acct', k))); }
 
 /* ---- Help: explanatory text carries class "help" and shows only when the ? button next to the page title is on ---- */
 (function () { try { ui.help = localStorage.getItem('tcn-help') === '1'; } catch (x) { ui.help = false; } })();
@@ -63,9 +66,10 @@ function render() {
     tabs.innerHTML = ''; tabs.classList.remove('open'); health.innerHTML = themeBtn(); biz.textContent = ''; barRender(new Set());
     view.innerHTML = viewAuth();
   } else {
-    if (ui.area === null) { barRender(new Set()); tabs.innerHTML = ''; tabs.classList.remove('open'); health.innerHTML = themeBtn() + chatChip() + `<span class="muted small hide-s">${esc(ME.name)}</span><button class="btn ghost sm" data-act="logout">Sign out</button>`; biz.textContent = S ? S.settings.name : ''; view.innerHTML = viewGateway(); window.scrollTo(0, 0); return; }
+    if (ui.area === null) { barRender(new Set()); tabs.innerHTML = ''; tabs.classList.remove('open'); health.innerHTML = themeBtn() + chatChip() + `<span class="muted small hide-s">${esc(ME.name)}</span><button class="btn ghost sm" data-act="logout">Sign out</button>`; biz.textContent = S ? S.settings.name : ''; view.innerHTML = offBanner() + viewGateway(); window.scrollTo(0, 0); return; }
     computeTabs(); document.body.dataset.area = ui.area || '';
     if (!TABS.some(t => t[0] === ui.tab)) ui.tab = ui.area === 'hr' ? 'timerec' : ui.area === 'emp' ? 'mytime' : ui.area === 'teams' ? 'tracker' : ui.area === 'chat' ? 'chat' : ui.area === 'license' ? 'license' : isSales() ? 'sales' : 'overview';
+    if (TABS.length && !TABS.some(t => t[0] === ui.tab)) ui.tab = TABS[0][0];
     if (isSales() && ui.area === 'acct') ui.sub.sales = 'orders';
     biz.textContent = S ? S.settings.name : '';
     const ok = new Set(TABS.map(t => t[0]));
@@ -74,7 +78,7 @@ function render() {
     document.querySelector('.menubtn').setAttribute('aria-expanded', String(ui.menu)); barRender(ok);
     health.innerHTML = themeBtn() + chatChip() + `<span class="muted small hide-s">${esc(ME.name)} · ${ROLE_LABEL[ME.role]}${ME.payroll && ME.role !== 'admin' ? ' · payroll' : ''}</span>${gateOn() ? '<button class="btn ghost sm" data-act="switchArea">Switch area</button>' : ''}<button class="btn ghost sm" data-act="logout">Sign out</button>`;
     if (ui.tab === 'payroll' && ui.pay.set === null && PAYR) ui.pay.set = Object.assign({}, PAYR.settings);
-    view.innerHTML = S ? VIEWS[ui.tab]() : '<div class="empty">Loading…</div>';
+    view.innerHTML = offBanner() + (S ? VIEWS[ui.tab]() : '<div class="empty">Loading…</div>');
     const run = ui.pay.runForm; if (run && ui.tab === 'payroll') updateRunPreview();
   }
   applyHelp(view);
@@ -83,7 +87,7 @@ function render() {
 }
 
 function fail(e) {
-  if (e.status === 401 && ME) { ME = null; S = null; PAYR = null; ui.err = 'Please sign in again.'; api('GET', '/api/session').then(j => { ui.auth.setupNeeded = j.setupNeeded; ui.auth.setupCode = !!j.setupCode; ui.auth.sample = j.sample || null; ui.auth.sample = j.sample || null; render(); }).catch(() => render()); render(); return; }
+  if (e.status === 401 && ME) { ME = null; S = null; PAYR = null; ui.err = 'Please sign in again.'; api('GET', '/api/session').then(j => { ui.auth.setupNeeded = j.setupNeeded; ui.auth.setupCode = !!j.setupCode; ui.auth.sample = j.sample || null; offSet(j.offline); render(); }).catch(() => render()); render(); return; }
   ui.err = e.message || 'Something went wrong.'; ui.restoreErr = ui.tab === 'setup' && !!ui.pending;
   render();
   const el = document.querySelector('.err'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
@@ -96,15 +100,16 @@ function resetUi() {
   ui.conv = null; ui.cf = null; ui.drf = null; ui.lcf = null; ui.rcv = null; ui.bf = null; ui.whf = null; ui.trf = null; ui.pbf = null; ui.trk = null; ui.prf = null; ui.pbd = null; ui.ccf = null; ui.rp = null; ui.rc = null; ui.af = null; ui.afd = null;
 }
 function go(tab) {
-  if (!VIEWS[tab]) tab = ui.area === 'hr' ? 'timerec' : ui.area === 'emp' ? 'mytime' : ui.area === 'teams' ? 'tracker' : ui.area === 'chat' ? 'chat' : ui.area === 'license' ? 'license' : 'overview';
+  if (!VIEWS[tab]) tab = ui.area === 'hr' ? 'timerec' : ui.area === 'emp' ? 'mytime' : ui.area === 'teams' ? 'tracker' : ui.area === 'chat' ? 'chat' : ui.area === 'license' ? 'license' : ui.area === 'mgmt' ? 'mgmt' : 'overview';
   if (ui.area === null) return;
   const inHere = !!ui.area && !!NAV_BY_AREA[ui.area] && NAV_BY_AREA[ui.area]().some(g => g[1].some(x => x[0] === tab));
   if (!inHere && areaOf(tab) !== ui.area && areasOf().includes(areaOf(tab))) { ui.area = areaOf(tab); try { sessionStorage.setItem('tcn_area', ui.area); } catch (e) { /* ignore */ } }
   if (tab === ui.tab) return;
   ui.tab = tab; ui.menu = false; resetUi(); ui.sf = null;
+  if (tab === 'mgmt' || tab === 'mgact') mgEnter(tab);
   if (tab === 'team') loadTeam();
   if (tab === 'tracker') loadPeople();
-  if (tab === 'setup' && can('admin')) { ui.gl = null; loadGolive(); }
+  if (tab === 'setup' && can('admin')) { ui.gl = null; loadGolive(); ui.off = null; ui.offErr = ''; ui.offAsk = ''; loadOffline(); }
   if (AREA_TABS.emp.includes(tab)) loadHrMe().then(render);
   if (tab === 'payroll' || tab === 'timerec' || tab === 'approvals' || tab === 'timeset') refreshPayroll().then(() => { ui.pay.set = PAYR ? Object.assign({}, PAYR.settings) : null; render(); }).catch(fail);
   render(); window.scrollTo(0, 0);
@@ -161,6 +166,7 @@ function recalcCwt() {
   const c = document.getElementById('pf-cash'); if (c) c.textContent = num(toCents(p.amount) - (d.kind === 'invoice' ? toCents(p.cwt) : 0));
 }
 function closeForms() { ui.af = null; ui.afd = null; ui.rp = null; ui.rc = null; ui.bf = null; ui.whf = null; ui.trf = null; ui.pbf = null; ui.nf = null; ui.nfDirty = false; ui.lk = null; ui.err = ''; ui.confirm = null; ui.pf = null; ui.conv = null; ui.cf = null; ui.drf = null; ui.lcf = null; ui.rcv = null; ui.pending = null; ui.restoreErr = false; }
+const MOD_START = { acct: 'sales', teams: 'tracker', mgmt: 'mgact' };
 async function userUpdate(id, body, msg) {
   try { const j = await api('POST', '/api/users/' + id, body); ui.users = j.users; ui.err = ''; ui.reset = null; if (id === ME.id) { /* own role not editable */ } render(); toast(msg || 'Saved'); loadTeam(); } catch (e) { fail(e); }
 }
@@ -217,6 +223,8 @@ const ACTIONS = {
   toggleA: () => { ui.err = ''; ui.aOpen = !ui.aOpen; render(); },
   openLedger: b => { ui.ledgerAcct = b.dataset.id; ui.tab = ''; go('ledger'); },
   csv: () => exportCsv(),
+  xlsx: () => exportXlsx(),
+  packx: () => accountantPackXlsx(),
   pack: () => accountantPack(),
   /* payroll */
   paySub: b => { ui.pay.sub = b.dataset.k; ui.err = ''; ui.pay.runForm = null; ui.pay.viewRun = null; ui.pay.empForm = null; ui.pay.payForm = null; ui.pay.lv = null; ui.pay.hf = null; ui.confirm = null; render(); },
@@ -241,6 +249,9 @@ const ACTIONS = {
   closeEmp: () => { ui.pay.empDel = false; ui.err = ''; ui.pay.empForm = null; render(); },
   /* team */
   askReset: b => { const id = Number(b.dataset.id); ui.err = ''; ui.reset = ui.reset && ui.reset.id === id ? null : { id, password: '' }; render(); },
+  reset2fa: b => { const u = ui.users.find(x => x.id === Number(b.dataset.id)); if (u) userUpdate(u.id, { reset2fa: true }, 'Two-step sign-in turned off for ' + u.name); },
+  tfStart: async () => { try { const j = await api('POST', '/api/2fa/start'); ui.tf = { secret: j.secret, uri: j.uri, code: '' }; ui.err = ''; render(); } catch (e) { fail(e); } },
+  tfCancel: () => { ui.tf = null; ui.err = ''; render(); },
   toggleActive: b => { const u = ui.users.find(x => x.id === Number(b.dataset.id)); if (u) userUpdate(u.id, { active: !u.active }, u.active ? 'Deactivated' : 'Reactivated'); },
   /* setup */
   reopen: async () => { ui.errWhere = 'lock'; if (await op('setLockDate', { date: '' }, 'Books reopened')) { ui.lk = null; render(); } },
@@ -259,6 +270,13 @@ const CHANGES = {
   },
   userRole: el => userUpdate(Number(el.dataset.id), { role: el.value }, 'Role changed'),
   userPayroll: el => userUpdate(Number(el.dataset.id), { payroll: el.checked }, el.checked ? 'HR manager access on' : 'HR manager access off'),
+  userModMode: el => { const t = el.dataset.tile; userUpdate(Number(el.dataset.id), { mods: { [t]: el.value === 'all' ? null : [MOD_START[t]] } }, el.value === 'all' ? 'All modules' : 'Limited to chosen modules'); },
+  userMod: el => {
+    const u = ui.users.find(x => x.id === Number(el.dataset.id)), t = el.dataset.tile, m = el.dataset.m; if (!u) return;
+    const cur = (u.mods && u.mods[t]) || [], next = el.checked ? cur.concat(m) : cur.filter(x => x !== m);
+    if (!next.length && t !== 'teams') { toast('Keep at least one module, or choose All modules.'); render(); return; }
+    userUpdate(u.id, { mods: { [t]: next } }, 'Modules saved');
+  },
   userAcct: el => userUpdate(Number(el.dataset.id), { acct: el.checked }, el.checked ? 'Accounting access on' : 'Accounting access off'),
   userTeams: el => userUpdate(Number(el.dataset.id), { teams: el.checked }, el.checked ? 'Teams access on' : 'Teams access off'),
   userHr: el => userUpdate(Number(el.dataset.id), { hr: el.checked }, el.checked ? 'HR access on' : 'HR access off'),
@@ -281,7 +299,7 @@ const UPDATES = {
 
 /* ---- Form submissions ---- */
 const FORMS = {
-  login: async () => { try { const j = await api('POST', '/api/login', { username: ui.au.username.trim(), password: ui.au.password }); await enter(j.user, true); } catch (e) { ui.err = e.message; render(); } },
+  login: async () => { try { const j = await api('POST', '/api/login', { username: ui.au.username.trim(), password: ui.au.password, code: ui.au.code || '' }); if (j.need2fa) { ui.au.need2fa = true; ui.err = ''; render(); const c = document.getElementById('au-code'); if (c) c.focus(); return; } await enter(j.user, true); } catch (e) { ui.err = e.message; render(); } },
   setup: async () => { try { const f = ui.au; const j = await api('POST', '/api/setup', { business: f.business, name: f.name, username: f.username.trim(), password: f.password, example: f.example, setupCode: f.setupCode || '' }); ui.auth.setupNeeded = false; await enter(j.user); } catch (e) { ui.err = e.message; render(); } },
   doc: async () => { const k = ui.df.kind, ord = ord2(k); if (await op(ord ? 'saveOrder' : ui.df.replaces ? 'reissueDoc' : 'createDoc', dfParams(), { invoice: 'Invoice saved', bill: 'Bill saved', quote: 'Quotation saved', so: 'Sales order saved', jo: 'Job order saved', po: 'Purchase order saved' }[k])) { ui.dOpen = null; ui.df = null; render(); } },
   pay: async () => {
@@ -299,9 +317,11 @@ const FORMS = {
   lock: async () => { ui.errWhere = 'lock'; if (await op('setLockDate', { date: ui.lk || '' }, ui.lk ? 'Books closed through ' + fmtDate(ui.lk) : 'Books reopened')) { ui.lk = null; render(); } },
   numbering: async () => { ui.errWhere = 'numbering'; if (await op('setNumbering', { prefixes: ui.nf.prefixes, next: ui.nf.next }, 'Numbering saved')) { ui.nf = null; ui.nfDirty = false; render(); } },
   settings: async () => { const f = ui.sf; if (await op('updateSettings', { name: f.name, tin: f.tin, address: f.address, currency: f.currency, vatRegistered: f.vatRegistered, vatRate: Number(f.vatRate) }, 'Business details saved')) { ui.sf = null; render(); } },
+  tfon: async () => { try { await api('POST', '/api/2fa/enable', { code: ui.tf.code }); ME.twofa = true; ui.tf = null; ui.err = ''; render(); toast('Two-step sign-in is on'); } catch (e) { fail(e); } },
+  tfoff: async () => { try { await api('POST', '/api/2fa/disable', { password: ui.tfo.password, code: ui.tfo.code }); ME.twofa = false; ui.tfo = { password: '', code: '' }; ui.err = ''; render(); toast('Two-step sign-in is off'); } catch (e) { fail(e); } },
   password: async () => { try { await api('POST', '/api/password', ui.pw); ui.pw = { current: '', password: '' }; ui.err = ''; render(); toast('Password changed'); } catch (e) { fail(e); } },
   newuser: async () => {
-    const f = ui.uf; try { const j = await api('POST', '/api/users', { name: f.name, username: f.username.trim(), role: f.role, password: f.password, payroll: f.role === 'admin' ? false : !!f.payroll, acct: !!f.acct, hr: !!f.hr, teams: !!f.teams, empId: f.empId || '' }); ui.users = j.users; ui.uf = { name: '', username: '', role: 'staff', password: '', payroll: false, acct: true, hr: false, teams: false, empId: '' }; ui.err = ''; render(); toast('Person added'); loadTeam(); } catch (e) { fail(e); }
+    const f = ui.uf; try { const j = await api('POST', '/api/users', { name: f.name, username: f.username.trim(), role: f.role, password: f.password, hr: !!f.hr, acct: ['accounting', 'management', 'viewonly'].includes(f.role) && f.acct === false ? false : undefined, empId: f.empId || '' }); ui.users = j.users; ui.uf = { name: '', username: '', role: 'accounting', password: '', hr: false, empId: '' }; ui.err = ''; render(); toast('Person added'); loadTeam(); } catch (e) { fail(e); }
   },
   reset: async () => { if (ui.reset) userUpdate(ui.reset.id, { password: ui.reset.password }, 'Password reset'); },
   employee: async () => {
@@ -317,7 +337,8 @@ const FORMS = {
 };
 
 ACTIONS.fillSample = b => { const u = (ui.auth.sample || []).find(x => x.username === b.dataset.u); if (u) { ui.au.username = u.username; ui.au.password = u.password; ui.err = ''; render(); } };
-Object.assign(ACTIONS, HR_ACTIONS, ORD_ACTIONS, REP2_ACTIONS, STOCK_ACTIONS, PAY2_ACTIONS, DASH_ACTIONS, GL_ACTIONS, PROJ_ACTIONS, MORE_ACTIONS, ASSET_ACTIONS, IMP_ACTIONS, HIST_ACTIONS, ACR_ACTIONS, TK_ACTIONS, CHAT_ACTIONS, PETTY_ACTIONS, TODO_ACTIONS, LIC_ACTIONS); Object.assign(FORMS, CHAT_FORMS, PETTY_FORMS); Object.assign(CHANGES, TK_CHANGES, ASSET_CHANGES, IMP_CHANGES, ACR_CHANGES); Object.assign(FORMS, HR_FORMS, REP2_FORMS, STOCK_FORMS, PAY2_FORMS, PROJ_FORMS, TK_FORMS, MORE_FORMS, ASSET_FORMS, ACR_FORMS); Object.assign(CHANGES, STOCK_CHANGES); Object.assign(CHANGES, ORD_CHANGES); Object.assign(FORMS, ORD_FORMS);
+Object.assign(UPDATES, MG_UPDATES);
+Object.assign(ACTIONS, HR_ACTIONS, ORD_ACTIONS, REP2_ACTIONS, STOCK_ACTIONS, PAY2_ACTIONS, DASH_ACTIONS, GL_ACTIONS, PROJ_ACTIONS, MORE_ACTIONS, ASSET_ACTIONS, IMP_ACTIONS, HIST_ACTIONS, ACR_ACTIONS, TK_ACTIONS, CHAT_ACTIONS, PETTY_ACTIONS, TODO_ACTIONS, LIC_ACTIONS, OFF_ACTIONS, MG_ACTIONS); Object.assign(FORMS, CHAT_FORMS, PETTY_FORMS); Object.assign(CHANGES, MG_CHANGES, OFF_CHANGES, TK_CHANGES, ASSET_CHANGES, IMP_CHANGES, ACR_CHANGES); Object.assign(FORMS, HR_FORMS, REP2_FORMS, STOCK_FORMS, PAY2_FORMS, PROJ_FORMS, TK_FORMS, MORE_FORMS, ASSET_FORMS, ACR_FORMS); Object.assign(CHANGES, STOCK_CHANGES); Object.assign(CHANGES, ORD_CHANGES); Object.assign(FORMS, ORD_FORMS);
 
 /* ---- Listeners ---- */
 const RERENDER_ON_INPUT = new Set(['dsearch', 'isearch', 'csearch', 'jsearch']);
@@ -385,7 +406,8 @@ function formOpen() { return !!(ui.hr.edit || ui.hr.lf || ui.hr.imp || ui.af || 
 async function poll() {
   if (!ME || document.hidden || editing() || formOpen()) return;
   try {
-    const j = await api('GET', '/api/state?rev=' + REV);
+    const j = await api('GET', '/api/state?rev=' + REV); const offChanged = j.offline ? offSet(j.offline) : false;
+    if (j.unchanged && offChanged) { if (ui.tab === 'setup') loadOffline(); else render(); }
     if (!j.unchanged) { S = j.state; REV = j.rev; if (canPayroll()) { const p = await api('GET', '/api/payroll'); PAYR = p.payroll; PTOK = p.tok || ''; } render(); }
     else if (ui.area === 'hr' || ui.area === 'emp') { if (ui.area === 'hr' && canPayroll()) { const p = await api('GET', '/api/payroll?rev=' + encodeURIComponent(PTOK)); if (!p.unchanged) { PAYR = p.payroll; PTOK = p.tok || ''; render(); } } if (AREA_TABS.emp.includes(ui.tab) && ME.empId) { await loadHrMe(); render(); } }
   } catch (e) { if (e.status === 401) fail(e); }
@@ -396,7 +418,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) poll
 (async function start() {
   try {
     const j = await api('GET', '/api/session');
-    ui.auth.setupNeeded = j.setupNeeded; ui.auth.setupCode = !!j.setupCode; ui.auth.sample = j.sample || null;
+    ui.auth.setupNeeded = j.setupNeeded; ui.auth.setupCode = !!j.setupCode; ui.auth.sample = j.sample || null; offSet(j.offline);
     if (j.user) await enter(j.user); else render();
   } catch (e) { ui.err = 'Cannot reach the server. ' + e.message; render(); }
 })();

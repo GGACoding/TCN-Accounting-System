@@ -1,16 +1,20 @@
 {
   "name": "tcn-accounting-system",
-  "version": "3.3.2",
+  "version": "3.11.0",
   "description": "Accounting and payroll for TCN Interior Solution, Inc. (Philippine VAT, withholding tax, SSS, PhilHealth, Pag-IBIG).",
   "private": true,
   "license": "UNLICENSED",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test-core.js && node test-payroll.js && node test-api.js && node push-test.js",
+    "test": "node test-core.js && node test-payroll.js && node test-api.js && node push-test.js && node test-offline.js && node test-activity.js && node test-modules.js && node test-roles.js && node test-2fa.js && node test-hrx.js",
     "test:xss": "node xss-test.js",
     "test:import": "node imp-ui-test.js",
-    "test:sample": "node sample-test.js"
+    "test:sample": "node sample-test.js",
+    "test:offline": "node offline-ui-test.js",
+    "test:mgmt": "node mgmt-ui-test.js"
   },
-  "engines": { "node": ">=22.13.0" }
+  "engines": {
+    "node": ">=22.13.0"
+  }
 }

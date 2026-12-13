@@ -2,12 +2,15 @@
 let HRME = null, PTOK = '';
 ui.hr = { emp: '', per: '', edit: null, mi: null, lf: null, imp: null, ts: null, otm: {} };
 
-const AREA_TABS = { hr: ['timerec', 'approvals', 'payroll', 'timeset'], emp: ['mytime', 'myslips', 'myleave', 'mypetty', 'myinfo'], teams: ['tracker', 'projects', 'quotes', 'jobs'], chat: ['chat'], license: ['license'] };
-const areaOf = tab => (AREA_TABS.hr.includes(tab) ? 'hr' : AREA_TABS.emp.includes(tab) ? 'emp' : AREA_TABS.teams.includes(tab) ? 'teams' : AREA_TABS.chat.includes(tab) ? 'chat' : AREA_TABS.license.includes(tab) ? 'license' : 'acct');
+const AREA_TABS = { hr: ['timerec', 'approvals', 'payroll', 'timeset'], emp: ['mytime', 'myslips', 'myleave', 'mypetty', 'myinfo'], teams: ['tracker', 'projects', 'quotes', 'jobs'], chat: ['chat'], license: ['license'], mgmt: ['mgmt', 'mgact'] };
+const areaOf = tab => (AREA_TABS.hr.includes(tab) ? 'hr' : AREA_TABS.emp.includes(tab) ? 'emp' : AREA_TABS.teams.includes(tab) ? 'teams' : AREA_TABS.chat.includes(tab) ? 'chat' : AREA_TABS.license.includes(tab) ? 'license' : AREA_TABS.mgmt.includes(tab) ? 'mgmt' : 'acct');
+/* Modules: inside a tile a login has every module, or only the ones an administrator picked (ME.mods.<tile> is a list when limited). */
+const modOn = (tile, m) => !ME || ME.role === 'admin' || !ME.mods || !Array.isArray(ME.mods[tile]) || ME.mods[tile].includes(m);
+const ACCT_MODULES = ['overview', 'find', 'sales', 'contacts', 'purchases', 'projects', 'inventory', 'assets', 'journal', 'recurring', 'accruals', 'petty', 'ledger', 'bank', 'accounts', 'reports'];
 const areasOf = () => [ME.acct && 'acct', ME.hr && canPayroll() && 'hr', ME.hr && 'emp', ME.teams && 'teams'].filter(Boolean);
 const NAV_TEAMS = [['', [['tracker', 'Project tracker', 'list'], ['projects', 'Projects and jobs', 'flag'], ['quotes', 'Quotations', 'sales'], ['jobs', 'Job orders', 'tool']]]];
 const NAV_CHAT = [['', [['chat', 'Messages', 'chat']]]];
-const NAV_BY_AREA = { acct: () => NAV, hr: () => NAV_HR, emp: () => NAV_EMP, teams: () => NAV_TEAMS, chat: () => NAV_CHAT, license: () => NAV_LICENSE };
+const NAV_BY_AREA = { acct: () => NAV, hr: () => NAV_HR, emp: () => NAV_EMP, teams: () => NAV_TEAMS, chat: () => NAV_CHAT, license: () => NAV_LICENSE, mgmt: () => NAV_MGMT };
 const NAV_EMP = [['', [['mytime', 'My time', 'clock'], ['myslips', 'My payslips', 'sales'], ['myleave', 'Leave requests', 'flag'], ['mypetty', 'Petty cash', 'wallet'], ['myinfo', 'My information', 'people']]]];
 const NAV_HR = [['', [['timerec', 'Time records', 'list'], ['approvals', 'Approvals', 'check'], ['payroll', 'Payroll', 'people'], ['timeset', 'Time settings', 'gear']]]];
 const TK_CHIP = { present: ['good', 'Present'], absent: ['bad', 'Absent'], 'rest day': ['', 'Rest day'], holiday: ['acc', 'Holiday'], leave: ['acc', 'Paid leave'], 'unpaid leave': ['warn', 'Unpaid leave'], incomplete: ['warn', 'No time out'], future: ['', ''] };
@@ -61,7 +64,7 @@ function askSelfie(required) {
   });
 }
 async function hrClock(kind) {
-  const cfg = (HRME && HRME.clock) || { loc: 'off', photo: 'off' }, args = {}; ui.err = ''; delete CLOCK_WHY.geo; delete CLOCK_WHY.photo;
+  const cfg = (HRME && HRME.clock) || { loc: 'off', photo: 'off' }, args = { where: kind === 'in' ? ui.hr.where || 'office' : undefined }; ui.err = ''; delete CLOCK_WHY.geo; delete CLOCK_WHY.photo;
   try {
     if (cfg.loc !== 'off') { const g = await getGeo(cfg.loc === 'required'); if (g) args.geo = g; }
     if (cfg.photo !== 'off') { const ph = await askSelfie(cfg.photo === 'required'); if (ph) args.photo = ph; }
@@ -73,7 +76,7 @@ async function hrClock(kind) {
 function evHTML(rec, k) {
   if (!rec) return ''; const loc = rec[k + 'Loc'], pic = rec[k + 'Pic'], id = encodeURIComponent(rec.id);
   const la = loc ? Number(loc.lat) : 0, ln = loc ? Number(loc.lng) : 0;
-  return (pic ? `<div><a href="/api/pic/s-${id}-${k}" target="_blank" rel="noopener"><img class="thumb" alt="Photo at time ${k}" src="/api/pic/s-${id}-${k}" loading="lazy"></a></div>` : '')
+  return (k === 'in' && rec.where && WHERE[rec.where] ? `<div class="small"><span class="chip acc">${esc(WHERE[rec.where])}</span></div>` : '') + (pic ? `<div><a href="/api/pic/s-${id}-${k}" target="_blank" rel="noopener"><img class="thumb" alt="Photo at time ${k}" src="/api/pic/s-${id}-${k}" loading="lazy"></a></div>` : '')
     + (loc ? `<div class="small"><a href="https://www.openstreetmap.org/?mlat=${la}&amp;mlon=${ln}#map=18/${la}/${ln}" target="_blank" rel="noopener noreferrer">Map</a> · ±${Number(loc.acc) || 0} m${rec[k + 'Far'] ? ' <span class="chip warn">Outside site</span>' : ''}</div>` : '');
 }
 function avatarHTML(e) { return e && e.photoV ? `<img class="avatar" alt="" src="/api/pic/pe-${encodeURIComponent(e.id)}?v=${Number(e.photoV)}">` : `<span class="avatar ph" aria-hidden="true">${esc((e && e.name || '?').trim().slice(0, 1).toUpperCase())}</span>`; }
@@ -88,6 +91,7 @@ function viewGateway() {
       ${ME.hr ? `<button class="gate-card" data-act="chooseArea" data-k="emp">${icon('clock')}<b>Employee</b><span>Time in and out, your payslips, leave requests and your own information.</span></button>` : ''}
       ${ME.hr && canPayroll() ? `<button class="gate-card" data-act="chooseArea" data-k="hr">${icon('people')}<b>HR and payroll</b><span>Time records, approvals, payroll and time settings for the whole team.</span></button>` : ''}
       ${ME.acct ? `<button class="gate-card" data-act="chooseArea" data-k="teams">${icon('list')}<b>Teams</b><span>Project tracker: tasks, owners, due dates, a board and a timeline for each job.</span></button>` : ''}
+      ${canManage() ? `<button class="gate-card" data-act="openMgmt">${icon('chart')}<b>Management</b><span>One-page summary of the books and budgets, and a log of what the team has done for each client.</span></button>` : ''}
       ${canLicense() ? `<button class="gate-card lic" data-act="openLicense"><span class="lic-thumb" aria-hidden="true"><i></i><em>Simply…<u>AS</u></em></span><span class="lic-gtxt">${icon('shield')}<b>License</b><span>Your Simply… AS perpetual license for TCN. See the card and its details.</span></span></button>` : ''}
     </div></div>`;
 }
@@ -100,7 +104,8 @@ function empPage(title, sub, build) {
   if (!HRME.linked) return head(esc(HRME.error || 'Your login is not linked to an employee record yet. Ask HR to link it.'));
   const h = HRME, P = h.payroll, e = P.employees[0], now = h.now, rec = findDtr(P, e.id, now.date), per = cutoffOf(now.date, h.schedule);
   const sum = dtrSummary(P, e.id, per.from, per.to, now.date), t = sum.totals, rows = sum.rows.filter(r => r.status !== 'future').reverse();
-  const canIn = !(rec && rec.in), canOut = !!(rec && rec.in && !rec.out);
+  const prev = h.shift.night ? findDtr(P, e.id, addDay(now.date, -1)) : null, openPrev = !!(prev && prev.in && !prev.out && hm(now.time) < hm(prev.in));
+  const canIn = !openPrev && !(rec && rec.in), canOut = openPrev || !!(rec && rec.in && !rec.out);
   const lreq = (P.lreq || []).slice().reverse(), b = h.balance, lf = ui.hr.lf;
   return head(sub, true) + build({ h, P, e, now, rec, per, sum, t, rows, canIn, canOut, lreq, b, lf });
 }
@@ -109,7 +114,8 @@ function viewMyTime() {
     <section class="panel stack clockpanel"><div class="clockc">
       <div class="muted small">${esc(dayLabel(now.date))} · company time</div><div class="bigtime">${esc(now.time)}</div>
       <div class="small">${rec && rec.in ? 'Timed in <b>' + esc(rec.in) + '</b>' : 'Not timed in yet'}${rec && rec.out ? ' · timed out <b>' + esc(rec.out) + '</b>' : ''}</div>
-      <div class="muted small">Shift ${esc(h.shift.start)} to ${esc(h.shift.end)} · rest day ${h.shift.restDays.map(d => DAY_NAMES[d]).join(' and ')}</div>
+      <div class="muted small">${h.shift.name ? esc(h.shift.name) + ' shift ' : 'Shift '}${esc(h.shift.start)} to ${esc(h.shift.end)}${h.shift.night ? ' (ends the next morning)' : ''} · rest day ${h.shift.restDays.map(d => DAY_NAMES[d]).join(' and ')}</div>
+      ${canIn ? `<label class="f small" for="hr-where" style="max-width:260px;margin:0 auto">Working from<select id="hr-where" data-bind="hr.where">${Object.entries(WHERE).map(([k, l]) => `<option value="${k}" ${(ui.hr.where || 'office') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
       ${canOut && !canIn ? `<button class="clockbtn" data-act="hrOut">${icon('clock')}Time out</button>` : `<button class="clockbtn" data-act="hrIn" ${canIn ? '' : 'disabled'}>${icon('clock')}${canIn || !(rec && rec.out) ? 'Time in' : 'Done today'}</button>`}
       ${(() => { const c = h.clock || {}, on = k => c[k] && c[k] !== 'off', req = k => c[k] === 'required', chip = (k, ic, t) => on(k) ? `<span class="chip good capchip">${icon(ic)}${t}${req(k) ? ' required' : ' asked'}</span>` : ''; const x = chip('loc', 'pin', 'Location') + chip('photo', 'camera', 'Selfie'); return x ? `<div class="row" style="justify-content:center">${x}</div>` : ''; })()}
       <div class="row" style="justify-content:center">${canOut && !canIn ? `<button class="btn ghost" data-act="hrIn" disabled>Time in</button>` : `<button class="btn ghost" data-act="hrOut" ${canOut ? '' : 'disabled'}>Time out</button>`}<button class="btn ghost" data-act="hrRefresh">Refresh</button></div></div>
@@ -201,7 +207,7 @@ function viewTimeRec() {
     <div class="tblbox"><table style="min-width:760px"><thead><tr><th>Employee</th><th class="r">Present</th><th class="r">Absent</th><th class="r">Late + under (min)</th><th class="r">Overtime approved (h)</th><th class="r">Leave (paid / unpaid)</th><th>To clear</th><th></th></tr></thead><tbody>
     ${ov.map(r => { const t = r.totals; return `<tr><td class="acct"><b>${esc(r.emp.name)}</b><div class="small muted">${esc(r.emp.no)} · ${esc(r.emp.position || '')}</div></td><td class="num">${t.present}</td><td class="num">${t.absent}</td><td class="num">${t.lateMin + t.utMin}</td><td class="num">${r.inputs.otHours}</td><td class="num">${t.paidLeave} / ${t.unpaidLeave}</td>
       <td>${t.incomplete.length ? `<span class="chip warn">${t.incomplete.length} no time out</span> ` : ''}${t.pendingOt.length ? `<span class="chip warn">${t.pendingOt.length} overtime waiting</span>` : ''}${r.issues ? '' : '<span class="chip good">Clear</span>'}</td><td><button class="btn ghost sm" data-act="hrOpen" data-id="${r.emp.id}">Open</button></td></tr>`; }).join('') || '<tr><td colspan="8" class="empty">No employees yet. Add them under Payroll.</td></tr>'}</tbody></table></div>
-    <div class="row"><button class="btn ghost" data-act="hrCsv">Download this summary (CSV)</button></div>
+    <div class="row"><button class="btn ghost" data-act="hrXlsx">Download this summary (Excel)</button><button class="btn ghost" data-act="hrCsv">Download this summary (CSV)</button></div>
     <section class="panel stack"><h2>Import time records</h2><p class="help muted small" style="margin:0">CSV with columns <b>Employee no., Date, Time in, Time out</b>, times like 08:55. If any row is wrong, nothing is imported.</p>
       <div class="row"><label class="btn ghost" for="hr-file" style="cursor:pointer">Choose CSV file</label><input id="hr-file" type="file" accept=".csv,text/csv,text/plain" hidden></div>${ui.hr.imp ? `<div class="small">${esc(ui.hr.imp.name)}: ${ui.hr.imp.rows.length} row(s) <button class="btn sm" data-act="hrImportGo">Import</button> <button class="btn ghost sm" data-act="hrImportNo">Cancel</button></div>` : ''}</section>`;
 }
@@ -249,7 +255,7 @@ function viewTimeSet() {
       <label class="f" for="ts-o">Shortest overtime that counts (minutes)<input id="ts-o" class="mono" inputmode="numeric" value="${esc(f.otMin)}" data-bind="hr.ts.otMin"></label>
       <label class="f" for="ts-z">Time zone<input id="ts-z" value="${esc(f.tz)}" data-bind="hr.ts.tz"></label></div>
       <fieldset class="stack" style="border:0;padding:0;margin:0"><legend class="small muted">Rest days</legend><div class="row">${[1, 2, 3, 4, 5, 6, 0].map(d => `<label class="chk" for="ts-d${d}"><input id="ts-d${d}" type="checkbox" ${f.rest[d] ? 'checked' : ''} data-bind="hr.ts.rest.${d}">${DAY_NAMES[d]}</label>`).join('')}</div></fieldset>
-      <div class="small muted">Late is counted from the start of the day once the person is past the grace period. Undertime is time out before the end of the day. Overtime is time after the end of the day, or beyond 8 hours worked on a rest day or holiday, and is paid only after HR approves it. Day shifts only: a shift that crosses midnight is not supported.</div>
+      <div class="small muted">Late is counted from the start of the day once the person is past the grace period. Undertime is time out before the end of the day. Overtime is time after the end of the day, or beyond 8 hours worked on a rest day or holiday, and is paid only after HR approves it. A night shift that ends the next morning is set up under Shifts below.</div>
       <h2 style="margin:8px 0 0">Location and face check</h2>
       <p class="help muted small" style="margin:0">Needs a secure (https) address, and each person must allow it in their browser. Only HR sees photos and locations. Tell employees what is collected before turning this on.</p>
       <div class="grid2"><label class="f" for="ts-loc">Location<select id="ts-loc" data-bind="hr.ts.loc">${[['off', 'Off'], ['optional', 'Ask, but allow without'], ['required', 'Required']].map(o => `<option value="${o[0]}" ${f.loc === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></label>
@@ -274,7 +280,7 @@ function fillFromTime() {
   const f = ui.pay.runForm, p = runPeriod(f);
   PAYR.employees.filter(e => e.status === 'active').forEach(e => {
     const s = dtrSummary(PAYR, e.id, p.from, p.to, today), i = s.inputs, o = f.inputs[e.id], z = x => (x ? String(x) : '');
-    Object.assign(o, { daysWorked: e.rateType === 'daily' ? z(i.daysWorked) : '', daysAbsent: e.rateType === 'daily' ? '' : z(i.daysAbsent), lateMin: z(i.lateMin), otHours: z(i.otHours), regHolWorked: z(i.regHolWorked), regHolUnworked: z(i.regHolUnworked), specHolWorked: z(i.specHolWorked), holidayPay: i.holidayPay ? inputVal(i.holidayPay) : '' });
+    Object.assign(o, { daysWorked: e.rateType === 'daily' ? z(i.daysWorked) : '', daysAbsent: e.rateType === 'daily' ? '' : z(i.daysAbsent), lateMin: z(i.lateMin), otHours: z(i.otHours), ndHours: z(i.ndHours), regHolWorked: z(i.regHolWorked), regHolUnworked: z(i.regHolUnworked), specHolWorked: z(i.specHolWorked), holidayPay: i.holidayPay ? inputVal(i.holidayPay) : '' });
   });
   f.filled = true; render();
 }
@@ -297,6 +303,11 @@ const HR_ACTIONS = {
   hrOtYes: b => { const el = document.getElementById('otm-' + b.dataset.id); op('hr.decideOt', { id: b.dataset.id, approve: true, minutes: el ? Number(el.value) : undefined }, 'Overtime approved'); },
   hrOtNo: b => op('hr.decideOt', { id: b.dataset.id, approve: false }, 'Overtime declined'),
   hrLvYes: b => op('hr.decideLeave', { id: b.dataset.id, approve: true }, 'Leave approved'), hrLvNo: b => op('hr.decideLeave', { id: b.dataset.id, approve: false }, 'Leave declined'),
+  hrXlsx: () => {
+    const { cur } = hrPeriodSel(), ov = cutoffOverview(PAYR, cur.from, cur.to, today);
+    saveSheet({ file: 'time-summary-' + cur.from + '-to-' + cur.to + '.xlsx', name: 'Time summary', title: 'Time summary, ' + fmtDate(cur.from) + ' to ' + fmtDate(cur.to), head: ['Employee no.', 'Employee', 'Present days', 'Absent days', 'Late minutes', 'Undertime minutes', 'Overtime approved hours', 'Paid leave days', 'Unpaid leave days', 'No time out', 'Overtime waiting'],
+      rows: ov.map(r => [r.emp.no, r.emp.name, r.totals.present, r.totals.absent, r.totals.lateMin, r.totals.utMin, r.inputs.otHours, r.totals.paidLeave, r.totals.unpaidLeave, r.totals.incomplete.length, r.totals.pendingOt.length]), int: [2, 3, 4, 5, 6, 7, 8, 9, 10] });
+  },
   hrCsv: () => {
     const { cur } = hrPeriodSel(), ov = cutoffOverview(PAYR, cur.from, cur.to, today), head = ['Employee no.', 'Employee', 'Present days', 'Absent days', 'Late minutes', 'Undertime minutes', 'Overtime approved hours', 'Paid leave days', 'Unpaid leave days', 'No time out', 'Overtime waiting'];
     const lines = [head.join(',')].concat(ov.map(r => [r.emp.no, r.emp.name, r.totals.present, r.totals.absent, r.totals.lateMin, r.totals.utMin, r.inputs.otHours, r.totals.paidLeave, r.totals.unpaidLeave, r.totals.incomplete.length, r.totals.pendingOt.length].map(csvCell).join(',')));

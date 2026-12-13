@@ -11,7 +11,7 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   // set up an employee with a login
   const made = await ad.evaluate(async () => { const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'tcn' };
     const r = await (await fetch('/api/op', { method: 'POST', headers: H, body: JSON.stringify({ op: 'payroll.saveEmployee', args: { name: 'Petty Pat', rateType: 'monthly', monthly: 2000000 } }) })).json(); const e = r.payroll.employees.find(x => x.name === 'Petty Pat');
-    const u = await fetch('/api/users', { method: 'POST', headers: H, body: JSON.stringify({ name: 'Pat', username: 'pat', role: 'viewer', password: 'violet-lantern-4821', acct: false, hr: true, empId: e.id }) }); return u.status; });
+    const u = await fetch('/api/users', { method: 'POST', headers: H, body: JSON.stringify({ name: 'Pat', username: 'pat', role: 'viewonly', password: 'violet-lantern-4821', acct: false, hr: true, empId: e.id }) }); return u.status; });
   assert(made === 200, 'employee login created ' + made);
   // accounting: fund first
   await ad.evaluate(() => { location.hash = '#petty'; }); await wait(800); assert(/Petty Cash Fund balance/.test(await ad.textContent('#view')), 'petty cash page opens');

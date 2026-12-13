@@ -8,7 +8,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms)); const errs = [];
   await ad.goto('http://localhost:' + PORT + '/'); await ad.waitForSelector('[data-act=fillSample]'); await ad.click('[data-act=fillSample][data-u=admin]'); await ad.click('[data-form=login] button[type=submit]'); await wait(1500);
   const g = await ad.$('[data-act=chooseArea][data-k=acct]'); if (g) { await g.click(); await wait(700); }
   await ad.evaluate(() => { location.hash = '#team'; }); await wait(800);
-  await ad.fill('#nu-name', 'Tomas Reyes'); await ad.fill('#nu-user', 'tomas'); await ad.fill('#nu-pw', 'violet-lantern-4821'); await ad.uncheck('#nu-acct'); await ad.check('#nu-teams');
+  await ad.fill('#nu-name', 'Tomas Reyes'); await ad.fill('#nu-user', 'tomas'); await ad.fill('#nu-pw', 'violet-lantern-4821'); await ad.selectOption('#nu-role', 'sales'); await new Promise(r => setTimeout(r, 300));
   if (SHOTS) { await ad.evaluate(() => document.getElementById('nu-name').scrollIntoView({ block: 'center' })); await wait(300); await ad.screenshot({ path: SHOTS + 'u-teams-form.jpg', type: 'jpeg', quality: 92 }); }
   await ad.click('[data-form=newuser] button[type=submit]'); await wait(1200); console.log('err:', await ad.locator('[data-form=newuser] .err').allTextContents()); assert(/Tomas Reyes/.test(await ad.textContent('#view')), 'person added');
   const row = ad.locator('tr', { hasText: 'Tomas Reyes' }); assert(await row.locator('input[aria-label^="Teams access"]').isChecked() && !(await row.locator('input[aria-label^="Accounting access"]').isChecked()), 'Teams ticked, Accounting not');
