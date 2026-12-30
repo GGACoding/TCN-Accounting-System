@@ -294,3 +294,54 @@ New HR pages: HR overview, People, Leave calendar, Policies. More under Time set
 - **Policies and checklists**: policy texts that each employee signs off in My information (a new version asks everyone again); editable onboarding and offboarding checklists.
 
 Recruiting and performance reviews are intentionally not included.
+
+## v3.11.1 Custom pay schedule
+
+Payroll > Settings > Pay schedule now has "Twice a month, my own cut-off and pay days". Set the day each period ends (for example 10 and 25, or 15 and 31 for end of month) and the day each period is paid. The new run form then offers those two periods and fills the pay date, which can still be changed per run. Day numbers past the end of a short month use its last day. Tax, contributions and time records follow the same twice-a-month rules as the standard schedule.
+
+## v3.12 Admin tile and Management-only logins
+
+- **Admin tile** (administrators only): *Team access* moved here from the Accounting menu, with a "Who can see what" table and an Excel download of people and access. *Security and sign-ins* shows who is signed in now (device, address, last seen) with Sign out per device or for everyone else, recent sign-ins and failures, people without 2-step sign-in, database size, and an **automatic sign-out after N idle minutes** setting for all logins. *Activity log* filters everything done in the system by person, action and dates, with Excel download.
+- **Management role** no longer needs the Accounting or HR tiles. A new Management login gets the Management tile (and License) only. The overview still reads the books on the server (read-only; it cannot post or change anything), so those figures remain visible to Management by design. An administrator can still tick Accounting for a Management person for read-only books. Existing Management logins keep what they already had.
+- Backend: `/api/admin/security`, `/api/admin/idle`, `/api/admin/signout`, `/api/admin/audit` (admin only); sessions now record sign-in time, last seen, address and browser.
+
+## v3.13 Controls (batch 1)
+
+- **Spending approvals** (Accounting > Approvals): an administrator sets an amount (for example 50,000). Bills, supplier payments and purchase orders at or over it are held instead of posted, and the approvers (administrators plus any Accounting people the admin picks) get an alert. Approving posts it exactly as entered, in the requester's name; rejecting posts nothing and tells the requester why. People can see their own requests. Approvers and administrators are never held, and nobody can approve their own request.
+- **Bank reconciliation**: the statement CSV import now reads the description column, and statement rows that match nothing in the books are listed with an account picker so bank charges and interest can be recorded straight from the statement. The account choice is remembered on that browser for similar descriptions.
+- **Tax calendar** (Accounting > Tax calendar): 1601-C, 0619-E, 1601-EQ, 2550Q or 2551Q, 1702-Q, 2307 handout, annual alphalists and annual income tax, plus SSS, PhilHealth and Pag-IBIG remittance dates. Weekend dates move to Monday; holidays are not known, so confirm with the CPA. Administrators and Accounting get a push alert three days before each date.
+- **Off-server backup nudge**: the Admin > Security page shows when a backup was last downloaded with a download button, and administrators get an alert if a week passes without one.
+- The employee tile's "Petty cash" page is now "Reimbursement claim".
+
+## v3.19: a calmer Management overview
+- **Starts simple**: new logins see the plain-language summary, four headline figures (whole pesos) and what needs attention. Everything else is one click away.
+- **Cards fold up**: each detailed card (profit and loss, forecast, who owes what, budgets, orders, team, activity) shows one plain sentence and opens with **Show details**.
+- **Customize this page**: pick a ready-made page (Simple, Money, Projects and people, Everything), then use Up, Down and Hide right under each card. **Add a card** lists the hidden cards at the bottom, each with a one-line description. New headline figures: Sales this month and Profit this month.
+- People who had already saved their own layout keep it.
+
+## v3.18
+- **"How are we doing?"**: a plain-language card at the top of the Management overview (sales against last month, profit so far, cash and whether it will run short, who owes us, what is due to suppliers, quotes waiting, low stock, projects over budget). No reports to read. It can be hidden or moved with the other cards.
+- **Monday push**: on Mondays admins and management get the top points as a push notice.
+
+## v3.17
+- **Cash forecast now counts payroll and taxes**: Accounting or Admin sets the monthly payroll cash and pay days under the forecast (Management overview). Withholding tax (10th) and VAT (25th) are estimated from what the books say is owed. These are estimates, not filings.
+- **Pay bills** (Accounting): tick several supplier bills, choose the account and date, and pay them all at once. Each is recorded as its own payment; bills above the approval limit still wait for an approver.
+
+## v3.16 (batch 4)
+- **Change history**: documents, orders, contacts and items show a "Change history" button listing who changed which field, from what to what. It records edits made from this version on (creation and payments are already in the Activity log).
+- **New-device sign-in alert**: when someone signs in from a browser or system not seen before for that login, every other admin gets a push notice and it appears in Admin, Security, sign-in history. A person's very first sign-in is not flagged.
+- Bulk employee import already exists (HR, import employees from CSV), so nothing new was added there.
+
+## v3.15 (batch 3)
+- **Stock count** (Stock and assets): type the counted quantity per item, see the differences, and post them in one go to an inventory loss/gain account. Count sheet downloads as Excel. Serial or batch items are skipped (use stock in/out with numbers).
+- **Quotation terms**: admin sets standard terms and a validity period on the Quotations page; they print on every quotation. **Record who accepted**: date, name and how, shown on the quote and its print.
+- **Year-end close**: checklist per year. The stock count and "close the books" steps tick themselves; the rest are ticked by staff and remember who and when.
+- Landed cost already existed on supplier bills (Purchases), so it was not added again.
+- Not in this batch: per-record change history, bulk employee import, new-device sign-in alert.
+
+## v3.14 Collections and budgets (batch 2)
+
+- **Follow-ups** (Accounting > Follow-ups): customers with invoices past due, worst first, with total overdue, oldest age and the last follow-up. Open one for a drafted reminder (friendly or firm, editable), Copy or Open in email, the statement of account, and a form to record the call or message and any promised payment date. A promise date in the past shows in red. Excel download.
+- **Budget by account** (Accounting > Budget by account): a yearly budget for every revenue and expense account, spread evenly over the months, compared with what was posted through any month, with variance and percent used. "Copy last year's actuals" fills the boxes to start from. Excel download.
+- **Files on journal entries**: journal entries now have the Files button that bills, invoices and orders already had.
+- **More Excel buttons**: Contacts, Inventory and the payroll register (all posted runs, one row per employee).

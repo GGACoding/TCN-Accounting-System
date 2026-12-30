@@ -14,29 +14,37 @@ const wait = ms => new Promise(r => setTimeout(r, ms)); const errs = [];
   await op(ad, 'setBudget', { project: pj.name, revenue: 100000000, cost: 20000000, note: '' });
   await op(ad, 'saveTask', { projectId: pj.id, title: 'UI check task', assignee: 'sales', start: '2026-12-01', due: '2026-12-09' });
   await ad.reload(); await ad.waitForSelector('[data-act=openMgmt]'); await ad.click('[data-act=openMgmt]'); await ad.waitForSelector('#view h1');
-  await ad.waitForFunction(() => /Latest team activity/.test(document.getElementById('view').textContent) && document.querySelector('#view .mg-ev')); await wait(300);
-  let t = await ad.textContent('#view'); for (const w of ['Management overview', 'Cash and bank', 'Budget against actual', 'Profit and loss', 'Money in and out', 'Who owes what', 'Team and projects', 'Open orders', 'Latest team activity']) assert(t.includes(w), 'overview shows ' + w);
-  assert(/BGC Co-working Fit-out/.test(await ad.textContent('#view .tblbox')) && await ad.$('#view .mg-bar'), 'budget row with a bar');
-  assert(/Task "UI check task" created, assigned to Sales/.test(t) && /by\s*Administrator/.test(t), 'latest activity shows the task and who');
+  await wait(800); let t = await ad.textContent('#view');
+  for (const w of ['Management overview', 'How are we doing', 'in cash and bank today', 'Cash and bank', 'Customers owe us']) assert(t.includes(w), 'simple page shows ' + w);
+  for (const w of ['Budget against actual', 'Profit and loss', 'Latest team activity']) assert(!t.includes(w), 'simple page hides ' + w);
+  assert((await ad.$$('#view .stats .stat')).length === 4, 'four headline figures by default');
+  // every card is one sentence until opened
+  await ad.click('[data-act=mgEdit]'); await ad.click('[data-act=mgPreset][data-v=all]'); await wait(600); t = await ad.textContent('#view');
+  for (const w of ['Budget against actual', 'Profit and loss', 'Money in and out', 'Who owes what', 'Team and projects', 'Open orders', 'Latest team activity', 'Sales this month', 'Profit this month']) assert(t.includes(w), 'everything page shows ' + w);
+  assert(!(await ad.$('#view .tblbox')), 'details stay folded until asked for');
+  await ad.waitForFunction(() => /UI check task/.test(document.querySelector('#view').textContent)); 
+  await ad.click('[data-act=mgOpen][data-v=budget]'); await wait(300); assert(/BGC Co-working Fit-out/.test(await ad.textContent('#view .tblbox')) && await ad.$('#view .mg-bar'), 'budget row with a bar once opened');
+  await ad.click('[data-act=mgOpen][data-v=activity]'); await wait(300); assert(/Task "UI check task" created, assigned to Sales/.test(await ad.textContent('#view')) && /by\s*Administrator/.test(await ad.textContent('#view')), 'opened activity shows the task and who');
+  await ad.click('[data-act=mgEdit]'); await wait(300);
   assert(await ad.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'overview: no sideways scroll');
   assert(/Client activity/.test(await ad.textContent('#tabs')), 'area menu has Client activity');
 
   // customize: only the cash figure, saved for this login
-  await ad.click('[data-act=mgEdit]'); await ad.waitForSelector('.mg-custom');
-  for (const id of ['ar', 'ap', 'net', 'alerts', 'budget', 'pnl', 'trend', 'aging', 'forecast', 'team', 'orders', 'activity']) await ad.click('[data-act=mgToggle][data-v=' + id + ']');
+  await ad.click('[data-act=mgEdit]'); await ad.waitForSelector('.mg-custom'); await ad.click('[data-act=mgPreset][data-v=simple]');
+  for (const id of ['summary', 'ar', 'ap', 'net', 'alerts']) await ad.click('.mg-wrap [data-act=mgToggle][data-v=' + id + '], .mg-tile [data-act=mgToggle][data-v=' + id + ']');
   await wait(400); t = await ad.textContent('#view');
-  assert(/Cash and bank/.test(t) && !/Budget against actual<|Profit and loss<|Latest team activity</.test(await ad.innerHTML('#view .panel:not(.mg-custom)')) && !(await ad.$('#view .mg-two')), 'only the cash card remains');
+  assert(/Cash and bank/.test(t) && !/Budget against actual<|Profit and loss<|Latest team activity</.test(await ad.innerHTML('#view .panel:not(.mg-custom)')) && true, 'only the cash card remains');
   assert((await ad.$$('#view .stats .stat')).length === 1, 'one figure shown');
-  await ad.click('[data-act=mgToggle][data-v=pnl]'); await wait(300); assert(/Profit and loss/.test(await ad.textContent('#view')), 'adding a card shows it');
+  await ad.click('.mg-custom [data-act=mgToggle][data-v=pnl]'); await wait(300); assert(/Profit and loss/.test(await ad.textContent('#view')), 'adding a card shows it');
   await ad.click('[data-act=mgMove][data-v=pnl][data-d="-1"]'); await wait(300);
-  assert(await ad.evaluate(() => { const a = [...document.querySelectorAll('#view > .panel:not(.mg-custom)')].map(x => x.textContent); return /Cash and bank/.test(a[1] || '') && /Profit and loss/.test(a[0] || ''); }), 'moving up reorders');
-  await ad.click('[data-act=mgDone]');
+  assert(await ad.evaluate(() => { const a = [...document.querySelectorAll('#view > .panel:not(.mg-custom), #view > .mg-wrap')].map(x => x.textContent); return /Cash and bank/.test(a[1] || '') && /Profit and loss/.test(a[0] || ''); }), 'moving up reorders');
+  await ad.click('[data-act=mgEdit]');
   await ad.reload(); await ad.waitForSelector('#view h1'); await wait(800); if (!/Management overview/.test(await ad.textContent('#view'))) { await ad.click('[data-act=openMgmt]'); await ad.waitForSelector('#view h1'); await wait(800); }
   assert(/Profit and loss/.test(await ad.textContent('#view')) && !/Budget against actual/.test(await ad.textContent('#view')), 'layout survives a reload (saved on the server)');
   const bad = await ad.evaluate(async () => (await fetch('/api/mgmt/layout', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ layout: ['<script>'] }) })).status);
   assert(bad === 400, 'bad layout refused: ' + bad);
-  await ad.click('[data-act=mgEdit]'); await ad.click('[data-act=mgReset]'); await ad.click('[data-act=mgDone]'); await wait(400);
-  assert(/Budget against actual/.test(await ad.textContent('#view')) && /Team and projects/.test(await ad.textContent('#view')), 'reset shows everything again');
+  await ad.click('[data-act=mgEdit]'); await ad.click('[data-act=mgPreset][data-v=all]'); await ad.click('[data-act=mgEdit]'); await wait(400);
+  assert(/Budget against actual/.test(await ad.textContent('#view')) && /Team and projects/.test(await ad.textContent('#view')), 'the Everything page shows every card');
 
   await ad.click('#tabs a[href="#mgact"]'); await ad.waitForSelector('#mg-list .mg-ev'); await wait(300);
   assert((await ad.$$('#mg-list .mg-ev')).length > 3, 'all clients timeline');

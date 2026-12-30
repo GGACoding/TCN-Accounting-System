@@ -182,4 +182,16 @@ assert.throws(() => PR.saveSettings(P2, { factor: 100, schedule: 'semi', govTimi
   PR.saveLeave(P3, { emp: e.id, date: '2026-03-10', days: 1, type: 'vacation' }); n++;
   assert.throws(() => PR.deleteEmployee(P3, e.id), /Inactive/); n++;
   P3.leaves = []; PR.deleteEmployee(P3, e.id); assert.strictEqual(P3.employees.length, 0); n += 2; }
+// ---- Custom twice-a-month schedule ----
+{ const st = { cutA: 10, cutB: 25, payA: 15, payB: 30 };
+  assert.deepStrictEqual(PR.customPeriod(st, '2026-03', 1), { from: '2026-02-26', to: '2026-03-10', idx: 1 }); n++;
+  assert.deepStrictEqual(PR.customPeriod(st, '2026-03', 2), { from: '2026-03-11', to: '2026-03-25', idx: 2 }); n++;
+  assert.deepStrictEqual(PR.customPeriod(st, '2026-01', 1), { from: '2025-12-26', to: '2026-01-10', idx: 1 }); n++;
+  assert.strictEqual(PR.customPayDate(st, '2026-03', 1), '2026-03-15'); assert.strictEqual(PR.customPayDate(st, '2026-02', 2), '2026-02-28'); n += 2;
+  assert.strictEqual(PR.customPayDate({ cutA: 10, cutB: 25, payA: 5, payB: 5 }, '2026-12', 2), '2027-01-05'); n++;
+  const def = { cutA: 15, cutB: 31 }; assert.deepStrictEqual(PR.customPeriod(def, '2026-02', 1), { from: '2026-02-01', to: '2026-02-15', idx: 1 }); assert.deepStrictEqual(PR.customPeriod(def, '2026-02', 2), { from: '2026-02-16', to: '2026-02-28', idx: 2 }); n += 2;
+  for (const d of ['2026-02-26', '2026-03-01', '2026-03-10', '2026-03-11', '2026-03-25', '2026-03-26', '2026-12-31']) { const c = PR.customContaining(st, d); assert(c && d >= c.from && d <= c.to, d); } n += 7;
+  const P4 = PR.newPayroll(); PR.saveSettings(P4, { factor: 261, schedule: 'custom', govTiming: 'split', cutA: 10, cutB: 25, payA: 15, payB: 30 }); assert.strictEqual(P4.settings.cutB, 25); n++;
+  assert.throws(() => PR.saveSettings(P4, { factor: 261, schedule: 'custom', govTiming: 'split', cutA: 25, cutB: 10, payA: 1, payB: 2 }), /before the second/); assert.throws(() => PR.saveSettings(P4, { factor: 261, schedule: 'custom', govTiming: 'split', cutA: 0, cutB: 10, payA: 1, payB: 2 }), /1 to 31/); n += 2;
+  const e0 = { rateType: 'monthly', monthly: 3000000, daily: 0, status: 'active' }, a = PR.computeSlip(e0, {}, { settings: Object.assign({}, P4.settings), periodIdx: 1 }), b = PR.computeSlip(e0, {}, { settings: { schedule: 'semi' }, periodIdx: 1 }); assert.strictEqual(a.gross, b.gross); n++; }
 console.log('payroll: all', n, 'checks passed');

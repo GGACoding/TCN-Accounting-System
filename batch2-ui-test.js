@@ -1,0 +1,21 @@
+/* Batch 2: follow-ups, budget by account, files on journal entries, Excel buttons. */
+const { spawn } = require('node:child_process'); const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path'); const assert = require('node:assert');
+const { chromium } = require('playwright'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tcn-b2-')); const PORT = 3526;
+const srv = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT, DATA_DIR: dir, HOST: '127.0.0.1', SAMPLE_MODE: '1' }, stdio: 'pipe' });
+const wait = ms => new Promise(r => setTimeout(r, ms)); const errs = [];
+(async () => { await wait(1800); const br = await chromium.launch({}); const ctx = await br.newContext({ viewport: { width: 1200, height: 900 }, acceptDownloads: true }); const pg = await ctx.newPage(); pg.on('pageerror', e => errs.push(e.message));
+  await pg.goto('http://localhost:' + PORT + '/'); await pg.waitForSelector('[data-act=fillSample][data-u=admin]'); await pg.click('[data-act=fillSample][data-u=admin]'); await pg.click('button[type=submit]'); await pg.waitForSelector('#health [data-act=logout]');
+  await pg.click('[data-act=switchArea]').catch(() => {}); await pg.waitForSelector('[data-act=chooseArea][data-k=acct]'); await pg.click('[data-act=chooseArea][data-k=acct]'); await wait(400);
+  const go = async (t, re) => { await pg.evaluate(x => { location.hash = x; }, t); await wait(700); const h = await pg.textContent('#view h1'); assert(re.test(h), t + ': ' + h); assert(await pg.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), t + ' no sideways scroll'); };
+  const dl = async sel => { const [d] = await Promise.all([pg.waitForEvent('download'), pg.click(sel)]); assert(/\.xlsx$/.test(d.suggestedFilename()), sel + ' downloads an xlsx'); };
+  await go('followup', /Follow-ups/); const rows = await pg.$$('[data-act=fuOpen]');
+  if (rows.length) { await rows[0].click(); await wait(300); assert(/Record a follow-up/.test(await pg.textContent('#view')) && /Dear|Hi /.test(await pg.inputValue('#fu-msg')), 'message drafted');
+    await pg.click('[data-act=fuTone][data-k=firm]'); await wait(300); assert(/Dear/.test(await pg.inputValue('#fu-msg')), 'firm tone');
+    await pg.fill('#fu-n', 'Spoke to their accountant'); await pg.fill('#fu-p', new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10)); await pg.click('form[data-form=fuLog] button[type=submit]'); await wait(700); assert(/Spoke to their accountant/.test(await pg.textContent('#view')), 'follow-up saved');
+    await dl('[data-act=fuXlsx]'); } else console.log('(no overdue invoices in the sample)');
+  await go('acctbudget', /Budget by account/); const inp = await pg.$('input[data-bind^="ab.amts."]'); await inp.fill('120000'); await pg.click('form[data-form=abSave] button[type=submit]'); await wait(700);
+  assert(/Variance/.test(await pg.textContent('#view')) && /120,000\.00/.test(await pg.textContent('#view')), 'budget saved and shown'); await dl('[data-act=abXlsx]');
+  await go('contacts', /Contacts/); await dl('[data-act=xlsContacts]'); await go('inventory', /Inventory/); await dl('[data-act=xlsItems]');
+  await go('journal', /Journal/); await pg.waitForSelector('[data-act=toggleAtt][data-ref=entry]'); assert(true, 'entries have a Files button');
+  await br.close(); srv.kill(); console.log('batch2 ui:', errs.length ? 'ERRORS ' + errs.join(' | ') : 'ok'); process.exit(errs.length ? 1 : 0);
+})().catch(e => { console.error('FAIL', e.message); srv.kill(); process.exit(1); });

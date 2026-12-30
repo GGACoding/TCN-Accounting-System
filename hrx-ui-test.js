@@ -27,7 +27,16 @@ const wait = ms => new Promise(r => setTimeout(r, ms)); const errs = [];
   await pg.click('[data-act=hxShAdd]'); await pg.fill('#sh-n0', 'Night'); await pg.fill('#sh-s0', '22:00'); await pg.fill('#sh-e0', '06:00'); await pg.click('form[data-form=hxShifts] button[type=submit]'); await wait(600);
   assert((await pg.inputValue('#sh-n0')) === 'Night', 'shift saved');
   await pg.click('#ls-nd'); await pg.click('form[data-form=hxLeave] button[type=submit]'); await wait(600);
-  await go('payroll', /Payroll/); await pg.evaluate(() => { ui.pay.sub = 'remit'; render(); }); await wait(300);
+  await go('payroll', /Payroll/); { const [d] = await Promise.all([pg.waitForEvent('download'), pg.click('[data-act=xlsRegister]')]); assert(/payroll-register.*\.xlsx$/.test(d.suggestedFilename()), 'payroll register downloads'); }
+  // custom pay schedule
+  await pg.evaluate(() => { ui.pay.sub = 'settings'; render(); }); await wait(300);
+  await pg.selectOption('#ps-sched', 'custom'); await wait(300); await pg.fill('#ps-ca', '10'); await pg.fill('#ps-cb', '25'); await pg.fill('#ps-pa', '15'); await pg.fill('#ps-pb', '30');
+  await pg.click('form[data-form=paysettings] button[type=submit]'); await wait(700);
+  assert((await pg.inputValue('#ps-sched')) === 'custom' && (await pg.inputValue('#ps-cb')) === '25', 'custom schedule saved');
+  await pg.evaluate(() => { ui.pay.sub = 'runs'; ui.pay.runForm = defaultRunForm('regular'); render(); }); await wait(300);
+  const opt = await pg.textContent('#rf-half'); assert(/to .*\d{4}/.test(opt) && !/1st to 15th/.test(opt), 'run form offers the custom periods: ' + opt);
+  const pdv = await pg.inputValue('#rf-pay'); assert(/-(15|30|28)$/.test(pdv) || /-05$/.test(pdv), 'pay date follows the pay days: ' + pdv);
+  await pg.evaluate(() => { ui.pay.runForm = null; ui.pay.sub = 'remit'; render(); }); await wait(300);
   const dl = async sel => { const [d] = await Promise.all([pg.waitForEvent('download'), pg.click(sel)]); const p = path.join(dir, d.suggestedFilename()); await d.saveAs(p); return p; };
   for (const sel of ['[data-act=hxBank]', '[data-act=hxRemit]', '[data-act=hx1601]', '[data-act=hxAlpha]']) { const f = await dl(sel); assert(fs.statSync(f).size > 500 && /\.xlsx$/.test(f), sel + ' downloads an xlsx'); fs.mkdirSync('/tmp/hxout', { recursive: true }); fs.copyFileSync(f, '/tmp/hxout/' + path.basename(f)); }
   await go('hrdash', /HR overview/); const x = await dl('[data-act=hxDashXlsx]'); assert(fs.statSync(x).size > 500 && /\.xlsx$/.test(x), 'overview xlsx downloads');

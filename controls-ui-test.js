@@ -1,0 +1,19 @@
+/* Batch 1: approvals page, tax calendar, bank statement follow-through, backup card. */
+const { spawn } = require('node:child_process'); const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path'); const assert = require('node:assert');
+const { chromium } = require('playwright'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tcn-ct-')); const PORT = 3525;
+const srv = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT, DATA_DIR: dir, HOST: '127.0.0.1', SAMPLE_MODE: '1' }, stdio: 'pipe' });
+const wait = ms => new Promise(r => setTimeout(r, ms)); const errs = [];
+(async () => { await wait(1800); const br = await chromium.launch({}); const ctx = await br.newContext({ viewport: { width: 1200, height: 900 }, acceptDownloads: true }); const pg = await ctx.newPage(); pg.on('pageerror', e => errs.push(e.message));
+  await pg.goto('http://localhost:' + PORT + '/'); await pg.waitForSelector('[data-act=fillSample][data-u=admin]'); await pg.click('[data-act=fillSample][data-u=admin]'); await pg.click('button[type=submit]'); await pg.waitForSelector('#health [data-act=logout]');
+  await pg.click('[data-act=switchArea]').catch(() => {}); await pg.waitForSelector('[data-act=chooseArea][data-k=acct]'); await pg.click('[data-act=chooseArea][data-k=acct]'); await wait(400);
+  const go = async (t, re) => { await pg.evaluate(x => { location.hash = x; }, t); await wait(700); const h = await pg.textContent('#view h1'); assert(re.test(h), t + ': ' + h); assert(await pg.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), t + ' no sideways scroll'); };
+  await go('taxcal', /Tax calendar/); assert(/1601-C/.test(await pg.textContent('#view')), 'calendar lists forms'); const [d] = await Promise.all([pg.waitForEvent('download'), pg.click('[data-act=taxXlsx]')]); assert(/\.xlsx$/.test(d.suggestedFilename()), 'calendar downloads');
+  await go('holds', /Approvals/); await pg.waitForSelector('#hd-lim'); await pg.fill('#hd-lim', '50000'); await pg.click('form[data-form=hdSettings] button[type=submit]'); await wait(700); assert(/Now on/.test(await pg.textContent('#view')), 'approval rule saved');
+  await pg.fill('#hd-lim', '0'); await pg.click('form[data-form=hdSettings] button[type=submit]'); await wait(500);
+  await go('bank', /Bank reconciliation/); const csv = path.join(dir, 'st.csv'); fs.writeFileSync(csv, 'Date,Description,Amount\n' + new Date().toISOString().slice(0, 10) + ',MONTHLY SERVICE CHARGE,-150.00\n');
+  await pg.setInputFiles('#bk-file', csv); await wait(600); assert(/not in your books/.test(await pg.textContent('#view')) && /MONTHLY SERVICE CHARGE/.test(await pg.textContent('#view')), 'unmatched row listed');
+  const sel = await pg.$('select[data-bind="bank.unmatched.0.acct"]'); const val = await sel.evaluate(s => [...s.options].find(o => /expense|charge|bank/i.test(o.textContent) && o.value).value); await pg.selectOption('select[data-bind="bank.unmatched.0.acct"]', val); await wait(300);
+  await pg.click('[data-act=bankRec]'); await wait(900); assert(!/not in your books/.test(await pg.textContent('#view')), 'recorded row leaves the list'); assert(/1 line/.test(await pg.textContent('#view')), 'recorded line is ticked as cleared');
+  await pg.evaluate(() => { location.hash = 'overview'; }); await pg.click('[data-act=switchArea]'); await pg.waitForSelector('[data-act=openAdmin]'); await pg.click('[data-act=openAdmin]'); await wait(400); await pg.click('a[href="#adminsec"]'); await pg.waitForSelector('[data-act=admBackupDl]'); assert(/No backup has been downloaded/.test(await pg.textContent('#view')), 'backup nudge shown');
+  await br.close(); srv.kill(); console.log('controls ui:', errs.length ? 'ERRORS ' + errs.join(' | ') : 'ok'); process.exit(errs.length ? 1 : 0);
+})().catch(e => { console.error('FAIL', e.message); srv.kill(); process.exit(1); });

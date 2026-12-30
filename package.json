@@ -1,6 +1,6 @@
 {
   "name": "tcn-accounting-system",
-  "version": "3.11.0",
+  "version": "3.19.0",
   "description": "Accounting and payroll for TCN Interior Solution, Inc. (Philippine VAT, withholding tax, SSS, PhilHealth, Pag-IBIG).",
   "private": true,
   "license": "UNLICENSED",

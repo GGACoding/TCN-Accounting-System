@@ -1,0 +1,6 @@
+data
+node_modules
+.git
+*.zip
+test-*.js
+smoke-client.js
